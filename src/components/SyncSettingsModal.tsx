@@ -73,6 +73,10 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
 
   useEffect(() => {
     updateLocalImagesCount();
+    return () => {
+      uploadAbortControllerRef.current?.abort();
+      downloadAbortControllerRef.current?.abort();
+    };
   }, []);
 
   // 1. Push all local DATA only to User's Firebase (Blue Button)
@@ -202,7 +206,7 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
         text: res.message,
         type: res.success ? (res.cancelled ? 'info' : 'success') : 'error',
       });
-      if (res.success && !res.cancelled) {
+      if (res.success && (!res.cancelled || res.count > 0)) {
         onRefresh();
       }
     } catch (err: any) {

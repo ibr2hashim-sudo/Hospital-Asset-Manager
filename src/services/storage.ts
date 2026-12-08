@@ -292,6 +292,55 @@ export async function getAllImageRecordsFromDB(): Promise<ImageRecord[]> {
   }
 }
 
+export interface ImageMetadataRecord {
+  customId: string;
+  updatedAt: number;
+}
+
+export async function getAllImageMetadataFromDB(): Promise<ImageMetadataRecord[]> {
+  const records: ImageMetadataRecord[] = [];
+  try {
+    const db = await openImageDB();
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(records);
+        }
+      };
+      const timer = setTimeout(finish, 12000);
+      try {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const store = tx.objectStore(IDB_STORE);
+        const req = store.openCursor();
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) {
+            finish();
+            return;
+          }
+          const item = cursor.value;
+          if (item?.customId && item?.dataUrl) {
+            records.push({
+              customId: String(item.customId),
+              updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : 0,
+            });
+          }
+          cursor.continue();
+        };
+        req.onerror = () => finish();
+        tx.onabort = () => finish();
+      } catch {
+        finish();
+      }
+    });
+  } catch {
+    return records;
+  }
+}
+
 function setItem<T>(key: string, value: T): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));

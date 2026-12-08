@@ -6,10 +6,16 @@ import {
   deleteDoc,
   onSnapshot,
   getDocs,
+  getCountFromServer,
   writeBatch,
   query,
   where,
   limit,
+  orderBy,
+  startAfter,
+  documentId,
+  QueryDocumentSnapshot,
+  DocumentData,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -23,7 +29,13 @@ import {
   SurgicalInstrument,
   SystemSettings,
 } from '../types';
-import { saveImageToDB, getAllImagesFromDB, getAllImageRecordsFromDB, StorageService } from './storage';
+import {
+  saveImageToDB,
+  getAllImagesFromDB,
+  getAllImageRecordsFromDB,
+  getAllImageMetadataFromDB,
+  StorageService,
+} from './storage';
 import { SystemSettingsService } from './systemSettings';
 
 function cleanForFirestore<T>(obj: T): T {
@@ -72,6 +84,66 @@ function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMessage: string)
       (err) => {
         clearTimeout(timer);
         reject(err);
+      }
+    );
+  });
+}
+
+class DownloadAbortedError extends Error {
+  constructor() {
+    super('Operation aborted');
+    this.name = 'DownloadAbortedError';
+  }
+}
+
+function raceWithAbortAndTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  timeoutMessage: string,
+  abortSignal?: AbortSignal
+): Promise<T> {
+  if (abortSignal?.aborted) {
+    return Promise.reject(new DownloadAbortedError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (abortSignal) {
+        abortSignal.removeEventListener('abort', onAbort);
+      }
+    };
+    const onAbort = () => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(new DownloadAbortedError());
+      }
+    };
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(new Error(timeoutMessage));
+      }
+    }, ms);
+    if (abortSignal) {
+      abortSignal.addEventListener('abort', onAbort, { once: true });
+    }
+    promise.then(
+      (val) => {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          resolve(val);
+        }
+      },
+      (err) => {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          reject(err);
+        }
       }
     );
   });
@@ -1523,15 +1595,20 @@ export class FirestoreSyncService {
 
         const docId = toImageDocId(img.customId);
         const docRef = doc(db, 'asset_cloud_images', docId);
-        await setDoc(
-          docRef,
-          {
-            customId: img.customId,
-            cleanKey,
-            dataUrl: img.dataUrl,
-            updatedAt: new Date().toISOString(),
-          },
-          { merge: true }
+        await raceWithAbortAndTimeout(
+          setDoc(
+            docRef,
+            {
+              customId: img.customId,
+              cleanKey,
+              dataUrl: img.dataUrl,
+              updatedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          ),
+          25000,
+          'انتهت مهلة الاتصال بالسحابة أثناء رفع الصورة. تحقق من الإنترنت وحاول مجدداً.',
+          abortSignal
         );
 
         syncedMeta[cleanKey] = img.updatedAt || Date.now();
@@ -1586,6 +1663,14 @@ export class FirestoreSyncService {
         count: uploaded,
       };
     } catch (err: any) {
+      if (err instanceof DownloadAbortedError || err?.name === 'DownloadAbortedError') {
+        return {
+          success: true,
+          cancelled: true,
+          message: 'تم إلغاء رفع الصور فوراً وحفظ ما تم إنجازه قبل الإلغاء.',
+          count: 0,
+        };
+      }
       this.handleSyncError('uploadAllImagesToCloud', err);
       return {
         success: false,
@@ -1665,9 +1750,9 @@ export class FirestoreSyncService {
 
   /**
    * Download all images from Firestore cloud (asset_cloud_images) into local IndexedDB
+   * in small paginated batches (PAGE_SIZE = 25) with per-step timeouts and immediate AbortSignal support.
    * Smart Differential Sync: Checks existing local images in IndexedDB and only saves/updates
    * missing or modified images to maximize performance and save storage writes.
-   * Supports cancellation and detailed progress callback. Populates all images on a new device.
    */
   static async downloadAllImagesFromCloud(
     onProgress?: (
@@ -1678,114 +1763,21 @@ export class FirestoreSyncService {
     ) => void,
     abortSignal?: AbortSignal
   ): Promise<{ success: boolean; message: string; count: number; cancelled?: boolean }> {
-    try {
-      if (abortSignal?.aborted) {
-        return {
-          success: true,
-          cancelled: true,
-          message: 'تم إلغاء تنزيل الصور قبل البدء.',
-          count: 0,
-        };
+    let downloaded = 0;
+    let skipped = 0;
+    const syncedMeta: Record<string, number> = (() => {
+      try {
+        return JSON.parse(localStorage.getItem('asset_synced_images_timestamps') || '{}');
+      } catch {
+        return {};
       }
+    })();
 
-      // 1. Preload all existing local images from IndexedDB to compare and skip identical ones
-      const localRecords = await getAllImageRecordsFromDB();
-      const localImagesMap = new Map<string, { updatedAt: number; hasData: boolean }>();
-      localRecords.forEach((r) => {
-        if (r.customId && r.dataUrl) {
-          const k = r.customId.trim().toLowerCase();
-          localImagesMap.set(k, { updatedAt: r.updatedAt || 0, hasData: true });
-          const stripped = k.replace(/[-_/\s]/g, '');
-          if (stripped && stripped !== k) {
-            localImagesMap.set(stripped, { updatedAt: r.updatedAt || 0, hasData: true });
-          }
-        }
-      });
+    const persistProgressAndFlags = () => {
+      try {
+        localStorage.setItem('asset_synced_images_timestamps', JSON.stringify(syncedMeta));
+      } catch {}
 
-      console.log('[Firestore]: Fetching all cloud images metadata...');
-      const imgCollRef = collection(db, 'asset_cloud_images');
-      const snap = await getDocs(imgCollRef);
-
-      if (snap.empty) {
-        return {
-          success: true,
-          message: 'لا توجد أي صور مخزنة على السحابة لتنزيلها حالياً.',
-          count: 0,
-        };
-      }
-
-      const totalDocs = snap.size;
-      let downloaded = 0;
-      let skipped = 0;
-      const syncedMeta: Record<string, number> = JSON.parse(
-        localStorage.getItem('asset_synced_images_timestamps') || '{}'
-      );
-
-      const docs = snap.docs;
-      for (let i = 0; i < docs.length; i++) {
-        if (abortSignal?.aborted) {
-          localStorage.setItem('asset_synced_images_timestamps', JSON.stringify(syncedMeta));
-          return {
-            success: true,
-            cancelled: true,
-            message: `تم إلغاء التنزيل بأمان. تم حفظ (${downloaded} صورة جديدة) وتخطي (${skipped} صورة موجودة مسبقاً) على هذا الجهاز قبل الإلغاء.`,
-            count: downloaded,
-          };
-        }
-
-        const docSnap = docs[i];
-        const data = docSnap.data();
-        const customId = data.customId || docSnap.id;
-        const dataUrl = data.dataUrl;
-        const cloudUpdatedAt = typeof data.updatedAt === 'number' ? data.updatedAt : 0;
-
-        const cleanK = customId ? customId.trim().toLowerCase() : '';
-        const strippedK = cleanK.replace(/[-_/\s]/g, '');
-
-        // Check if the image is already present in IndexedDB and up-to-date
-        const localEntry = cleanK ? (localImagesMap.get(cleanK) || localImagesMap.get(strippedK)) : null;
-        const alreadyExistsLocally = !!(
-          localEntry?.hasData &&
-          (!cloudUpdatedAt || !localEntry.updatedAt || localEntry.updatedAt >= cloudUpdatedAt)
-        );
-
-        if (alreadyExistsLocally) {
-          skipped++;
-          if (cleanK) {
-            syncedMeta[cleanK] = localEntry?.updatedAt || Date.now();
-          }
-          if (onProgress) {
-            onProgress(i + 1, totalDocs, customId, { downloaded, skipped });
-          }
-          continue;
-        }
-
-        if (onProgress) {
-          onProgress(i + 1, totalDocs, customId, { downloaded, skipped });
-        }
-
-        if (customId && dataUrl) {
-          await saveImageToDB(customId, dataUrl);
-          if (cleanK) {
-            syncedMeta[cleanK] = cloudUpdatedAt || Date.now();
-            localImagesMap.set(cleanK, { updatedAt: syncedMeta[cleanK], hasData: true });
-          }
-          downloaded++;
-
-          // Periodically notify UI to update thumbnails in batches of 10
-          if (downloaded % 10 === 0 && typeof window !== 'undefined') {
-            window.dispatchEvent(
-              new CustomEvent('asset-image-loaded', {
-                detail: { customId, dataUrl },
-              })
-            );
-          }
-        }
-      }
-
-      localStorage.setItem('asset_synced_images_timestamps', JSON.stringify(syncedMeta));
-
-      // Mark local assets as having cloud images and idb links
       try {
         const assetsStr = localStorage.getItem('asset_mgmt_assets');
         if (assetsStr) {
@@ -1794,9 +1786,11 @@ export class FirestoreSyncService {
           assets.forEach((a) => {
             const k = a.customId?.trim().toLowerCase();
             if (k && syncedMeta[k]) {
-              a.hasCloudImage = true;
-              if (!a.imageUrl) a.imageUrl = `idb://${a.customId}`;
-              modified = true;
+              if (!a.hasCloudImage || !a.imageUrl) {
+                a.hasCloudImage = true;
+                if (!a.imageUrl) a.imageUrl = `idb://${a.customId}`;
+                modified = true;
+              }
             }
           });
           if (modified) {
@@ -1807,10 +1801,213 @@ export class FirestoreSyncService {
         console.warn('Could not update local assets flags after downloading cloud images:', e);
       }
 
-      // Notify window listeners to refresh image components
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('asset-all-images-downloaded', { detail: { count: downloaded } }));
+      if (downloaded > 0 && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('asset-all-images-downloaded', { detail: { count: downloaded } })
+        );
       }
+    };
+
+    try {
+      if (abortSignal?.aborted) {
+        return {
+          success: true,
+          cancelled: true,
+          message: 'تم إلغاء تنزيل الصور قبل البدء.',
+          count: 0,
+        };
+      }
+
+      onProgress?.(0, 0, 'جاري فحص ذاكرة الصور المحلية...', { downloaded: 0, skipped: 0 });
+
+      // 1. Preload lightweight metadata of local IndexedDB images (without loading Base64 payloads into RAM)
+      const localMetadata = await raceWithAbortAndTimeout(
+        getAllImageMetadataFromDB(),
+        15000,
+        'استغرقت قراءة الذاكرة المحلية للصور وقتاً طويلاً.',
+        abortSignal
+      );
+
+      const localImagesMap = new Map<string, { updatedAt: number; hasData: boolean }>();
+      localMetadata.forEach((r) => {
+        if (r.customId) {
+          const k = r.customId.trim().toLowerCase();
+          localImagesMap.set(k, { updatedAt: r.updatedAt || 0, hasData: true });
+          const stripped = k.replace(/[-_/\s]/g, '');
+          if (stripped && stripped !== k) {
+            localImagesMap.set(stripped, { updatedAt: r.updatedAt || 0, hasData: true });
+          }
+        }
+      });
+
+      const imgCollRef = collection(db, 'asset_cloud_images');
+
+      // 2. Fetch total count quickly so progress bar displays real total immediately
+      let totalDocs = 0;
+      let countKnownEmpty = false;
+      onProgress?.(0, 0, 'جاري فحص عدد الصور في السحابة...', { downloaded: 0, skipped: 0 });
+
+      try {
+        const countSnap = await raceWithAbortAndTimeout(
+          getCountFromServer(imgCollRef),
+          10000,
+          'تجاوز فحص عدد الصور المهلة الزمنية.',
+          abortSignal
+        );
+        totalDocs = countSnap.data().count || 0;
+        if (totalDocs === 0) {
+          countKnownEmpty = true;
+        }
+      } catch (countErr: any) {
+        if (countErr instanceof DownloadAbortedError || countErr?.name === 'DownloadAbortedError') {
+          throw countErr;
+        }
+        // Fallback: continue without precomputed total if count aggregation fails
+        totalDocs = 0;
+      }
+
+      if (countKnownEmpty) {
+        return {
+          success: true,
+          message: 'لا توجد أي صور مخزنة على السحابة لتنزيلها حالياً.',
+          count: 0,
+        };
+      }
+
+      const PAGE_SIZE = 25;
+      let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+      let processedCount = 0;
+      let pageNum = 0;
+      let hasAnyCloudDocs = false;
+
+      onProgress?.(
+        0,
+        totalDocs > 0 ? totalDocs : PAGE_SIZE,
+        'جاري بدء تنزيل الصور على دفعات...',
+        { downloaded: 0, skipped: 0 }
+      );
+
+      // 3. Fetch & process images in small paginated batches
+      while (true) {
+        if (abortSignal?.aborted) {
+          throw new DownloadAbortedError();
+        }
+
+        pageNum++;
+        const loadingTotal = totalDocs > 0 ? totalDocs : processedCount + PAGE_SIZE;
+        onProgress?.(
+          processedCount,
+          loadingTotal,
+          `جاري سحب الدفعة رقم ${pageNum}...`,
+          { downloaded, skipped }
+        );
+
+        const pageQuery = lastDoc
+          ? query(imgCollRef, orderBy(documentId()), startAfter(lastDoc), limit(PAGE_SIZE))
+          : query(imgCollRef, orderBy(documentId()), limit(PAGE_SIZE));
+
+        const snap = await raceWithAbortAndTimeout(
+          getDocs(pageQuery),
+          25000,
+          'انتهت مهلة الاتصال بالسحابة أثناء سحب دفعة الصور. تم حفظ ما تم تنزيله بأمان ويمكنك المحاولة مجدداً.',
+          abortSignal
+        );
+
+        if (snap.empty) {
+          if (!hasAnyCloudDocs) {
+            return {
+              success: true,
+              message: 'لا توجد أي صور مخزنة على السحابة لتنزيلها حالياً.',
+              count: 0,
+            };
+          }
+          break;
+        }
+
+        hasAnyCloudDocs = true;
+        const docs = snap.docs;
+        lastDoc = docs[docs.length - 1];
+        const isLastPage = docs.length < PAGE_SIZE;
+
+        for (let i = 0; i < docs.length; i++) {
+          if (abortSignal?.aborted) {
+            throw new DownloadAbortedError();
+          }
+
+          const docSnap = docs[i];
+          const data = docSnap.data();
+          const customId = data.customId || docSnap.id;
+          const dataUrl = data.dataUrl;
+          const cloudUpdatedAt = typeof data.updatedAt === 'number' ? data.updatedAt : 0;
+
+          const cleanK = customId ? customId.trim().toLowerCase() : '';
+          const strippedK = cleanK.replace(/[-_/\s]/g, '');
+
+          processedCount++;
+          const currentTotal =
+            totalDocs > 0
+              ? Math.max(totalDocs, processedCount)
+              : isLastPage && i === docs.length - 1
+              ? processedCount
+              : processedCount + (docs.length - 1 - i) + (isLastPage ? 0 : PAGE_SIZE);
+
+          const localEntry = cleanK
+            ? localImagesMap.get(cleanK) || localImagesMap.get(strippedK)
+            : null;
+          const alreadyExistsLocally = !!(
+            localEntry?.hasData &&
+            (!cloudUpdatedAt || !localEntry.updatedAt || localEntry.updatedAt >= cloudUpdatedAt)
+          );
+
+          if (alreadyExistsLocally) {
+            skipped++;
+            if (cleanK) {
+              syncedMeta[cleanK] = localEntry?.updatedAt || Date.now();
+            }
+            onProgress?.(processedCount, currentTotal, customId, { downloaded, skipped });
+          } else {
+            onProgress?.(processedCount, currentTotal, customId, { downloaded, skipped });
+
+            if (customId && dataUrl) {
+              await raceWithAbortAndTimeout(
+                saveImageToDB(customId, dataUrl),
+                10000,
+                'انتهت مهلة حفظ الصورة في الذاكرة المحلية.',
+                abortSignal
+              );
+              if (cleanK) {
+                syncedMeta[cleanK] = cloudUpdatedAt || Date.now();
+                localImagesMap.set(cleanK, { updatedAt: syncedMeta[cleanK], hasData: true });
+              }
+              downloaded++;
+
+              if (downloaded % 10 === 0 && typeof window !== 'undefined') {
+                window.dispatchEvent(
+                  new CustomEvent('asset-image-loaded', {
+                    detail: { customId, dataUrl },
+                  })
+                );
+              }
+            }
+          }
+
+          // Yield briefly every 10 records so UI stays responsive and Cancel clicks register instantly
+          if ((i + 1) % 10 === 0) {
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        }
+
+        // Persist checkpoint after each page
+        try {
+          localStorage.setItem('asset_synced_images_timestamps', JSON.stringify(syncedMeta));
+        } catch {}
+
+        if (isLastPage) {
+          break;
+        }
+      }
+
+      persistProgressAndFlags();
 
       if (downloaded === 0 && skipped > 0) {
         return {
@@ -1826,11 +2023,30 @@ export class FirestoreSyncService {
         count: downloaded,
       };
     } catch (err: any) {
+      if (err instanceof DownloadAbortedError || err?.name === 'DownloadAbortedError') {
+        persistProgressAndFlags();
+        return {
+          success: true,
+          cancelled: true,
+          message:
+            downloaded > 0 || skipped > 0
+              ? `تم إلغاء التنزيل بأمان. تم حفظ (${downloaded} صورة جديدة) وتخطي (${skipped} صورة موجودة مسبقاً) على هذا الجهاز قبل الإلغاء.`
+              : 'تم إلغاء عملية تنزيل الصور فوراً.',
+          count: downloaded,
+        };
+      }
+
+      if (downloaded > 0) {
+        persistProgressAndFlags();
+      }
       this.handleSyncError('downloadAllImagesFromCloud', err);
       return {
         success: false,
-        message: `فشل تنزيل الصور من السحابة: ${err?.message || 'خطأ غير متوقع'}`,
-        count: 0,
+        message:
+          downloaded > 0
+            ? `تم حفظ (${downloaded} صورة) قبل توقف الاتصال: ${err?.message || 'خطأ غير متوقع'}`
+            : `فشل تنزيل الصور من السحابة: ${err?.message || 'خطأ غير متوقع'}`,
+        count: downloaded,
       };
     }
   }
