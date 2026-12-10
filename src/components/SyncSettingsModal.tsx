@@ -399,8 +399,6 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
     }
   };
 
-  const projectId = FirestoreSyncService.getProjectId();
-
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-5 text-right border border-slate-100 animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto">
@@ -418,9 +416,6 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
                   متصل بـ Firebase 🟢
                 </span>
               </h3>
-              <p className="text-xs text-slate-500 font-mono">
-                مشروعك: {projectId}
-              </p>
             </div>
           </div>
           <button

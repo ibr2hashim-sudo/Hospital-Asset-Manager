@@ -277,6 +277,7 @@ export default function App() {
             onOpenNewAsset={() => navigateToView('assets')}
             onOpenNewUser={() => navigateToView('users')}
             onOpenImport={() => navigateToView('assets')}
+            onOpenHistory={() => openAppModal('history')}
             onManualSync={() => {
               setIsSyncing(true);
               StorageService.triggerManualSync()

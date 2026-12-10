@@ -1,22 +1,22 @@
-import React from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Package,
   Wrench,
   Building2,
-  Users as UsersIcon,
   AlertOctagon,
   Clock,
   CheckCircle2,
   PlusCircle,
-  ArrowLeft,
   FileSpreadsheet,
   RefreshCw,
   TrendingUp,
   Activity,
-  ClipboardCheck,
-  Scissors,
+  Cloud,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { Asset, MaintenanceTicket, User, HistoryLog, PeriodicMaintenanceRecord } from '../types';
+import { StorageService } from '../services/storage';
+import { FirestoreSyncService } from '../services/firestoreSync';
 
 interface DashboardViewProps {
   currentUser: User | null;
@@ -30,6 +30,7 @@ interface DashboardViewProps {
   onOpenNewAsset?: () => void;
   onOpenNewUser?: () => void;
   onOpenImport?: () => void;
+  onOpenHistory?: () => void;
   onManualSync?: () => void;
   isSyncing?: boolean;
 }
@@ -38,19 +39,70 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   currentUser,
   assets = [],
   tickets = [],
-  users = [],
   historyLogs = [],
   onNavigate,
   onOpenNewTicket,
   onOpenNewAsset,
-  onOpenNewUser,
   onOpenImport,
+  onOpenHistory,
   onManualSync,
   isSyncing = false,
 }) => {
+  const canViewCloudImages =
+    currentUser?.role === 'admin' || currentUser?.role === 'technician';
+
+  const [localImagesCount, setLocalImagesCount] = useState<number | null>(null);
+  const [cloudImagesCount, setCloudImagesCount] = useState<number | null>(null);
+  const [cloudCountFromCache, setCloudCountFromCache] = useState<boolean>(false);
+  const [isLoadingCloudCount, setIsLoadingCloudCount] = useState<boolean>(false);
+
+  const refreshLocalImagesCount = useCallback(async () => {
+    try {
+      const count = await StorageService.getImagesCountFromDB();
+      setLocalImagesCount(count);
+    } catch {}
+  }, []);
+
+  const refreshCloudImagesCount = useCallback(async () => {
+    if (!canViewCloudImages) return;
+    setIsLoadingCloudCount(true);
+    try {
+      const res = await FirestoreSyncService.getCloudImagesCount();
+      setCloudImagesCount(res.count);
+      setCloudCountFromCache(res.fromCache);
+    } catch {
+      // ignore
+    } finally {
+      setIsLoadingCloudCount(false);
+    }
+  }, [canViewCloudImages]);
+
+  useEffect(() => {
+    refreshLocalImagesCount();
+  }, [refreshLocalImagesCount, assets]);
+
+  useEffect(() => {
+    refreshCloudImagesCount();
+  }, [refreshCloudImagesCount]);
+
+  useEffect(() => {
+    const handleImagesUpdated = () => {
+      refreshLocalImagesCount();
+    };
+    const handleAllDownloaded = () => {
+      refreshLocalImagesCount();
+      refreshCloudImagesCount();
+    };
+    window.addEventListener('asset-image-loaded', handleImagesUpdated);
+    window.addEventListener('asset-all-images-downloaded', handleAllDownloaded);
+    return () => {
+      window.removeEventListener('asset-image-loaded', handleImagesUpdated);
+      window.removeEventListener('asset-all-images-downloaded', handleAllDownloaded);
+    };
+  }, [refreshLocalImagesCount, refreshCloudImagesCount]);
+
   const safeAssets = Array.isArray(assets) ? assets : [];
   const safeTickets = Array.isArray(tickets) ? tickets : [];
-  const safeUsers = Array.isArray(users) ? users : [];
 
   // Filter accessible assets if user is supervisor (Strictly supervisor's assigned department)
   const accessibleAssets =
@@ -86,8 +138,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const pendingTickets = accessibleTickets.filter((t) => t.status === 'معلق');
   const inProgressTickets = accessibleTickets.filter((t) => t.status === 'قيد الصيانة');
   const completedTickets = accessibleTickets.filter((t) => t.status === 'تم الصيانة');
-
-  const activeUsersCount = safeUsers.filter((u) => u.isActive !== false).length;
 
   return (
     <div className="space-y-6">
@@ -193,7 +243,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </h3>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+        <div
+          className={`grid grid-cols-2 sm:grid-cols-3 ${
+            canViewCloudImages ? 'lg:grid-cols-4' : 'lg:grid-cols-3'
+          } gap-3.5`}
+        >
           {/* Total Departments */}
           <div
             onClick={() => onNavigate('assets')}
@@ -275,7 +329,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {/* Completed Maintenance Tickets (Green Badge) */}
           <div
             onClick={() => onNavigate('tickets')}
-            className="col-span-2 sm:col-span-1 bg-white p-4 rounded-xl border border-emerald-200 shadow-sm hover:shadow-md transition-all cursor-pointer group relative overflow-hidden"
+            className="bg-white p-4 rounded-xl border border-emerald-200 shadow-sm hover:shadow-md transition-all cursor-pointer group relative overflow-hidden"
           >
             <div className="absolute top-0 right-0 left-0 h-1 bg-emerald-500" />
             <div className="flex items-center justify-between">
@@ -291,195 +345,58 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span className="text-[11px] text-emerald-500 font-semibold">مكتمل</span>
             </div>
           </div>
-        </div>
-      </div>
 
-      {/* Main Sections Cards (الأقسام الرئيسية) */}
-      <div>
-        <h3 className="text-base font-bold text-slate-800 mb-3">الأقسام والخدمات الرئيسية</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Card 1: إدارة العهد والأصول */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm hover:shadow-lg transition-all flex flex-col justify-between group">
-            <div>
-              <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mb-4 group-hover:bg-blue-600 group-hover:text-white transition-colors">
-                <Package className="w-6 h-6" />
-              </div>
-              <h4 className="text-base font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
-                إدارة العهد والأصول
-              </h4>
-              <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                تصفح الأجهزة حسب الأقسام والأقسام الفرعية، استيراد وتصدير إكسيل، تسجيل التوابع، وربط الصور المجمعة بالـ ID.
-              </p>
-            </div>
-
-            <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-400">
-                {accessibleAssets.length} أصل مسجل
-              </span>
-              <button
-                onClick={() => onNavigate('assets')}
-                className="flex items-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-700 transition-colors"
-              >
-                الدخول للأصول
-                <ArrowLeft className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Card 2: طلبات الصيانة وبلاغات الأعطال */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm hover:shadow-lg transition-all flex flex-col justify-between group">
-            <div>
-              <div className="w-12 h-12 rounded-xl bg-red-50 text-red-600 flex items-center justify-center mb-4 group-hover:bg-red-600 group-hover:text-white transition-colors">
-                <Wrench className="w-6 h-6" />
-              </div>
-              <h4 className="text-base font-bold text-slate-900 group-hover:text-red-600 transition-colors">
-                طلبات الصيانة وبلاغات الأعطال
-              </h4>
-              <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                دورة حياة الشكوى الكاملة: تقديم البلاغ، استلام الفني، تقارير القطع، إتمام الإصلاح، وتصدير تقرير A4 PDF رسمي.
-              </p>
-            </div>
-
-            <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-400">
-                {pendingTickets.length + inProgressTickets.length} بلاغ نشط
-              </span>
-              <button
-                onClick={() => onNavigate('tickets')}
-                className="flex items-center gap-1 text-xs font-bold text-red-600 hover:text-red-700 transition-colors"
-              >
-                متابعة البلاغات
-                <ArrowLeft className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Card 3: متابعة الصيانة الدورية */}
-          {currentUser?.role !== 'supervisor' && (
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm hover:shadow-lg transition-all flex flex-col justify-between group">
-              <div>
-                <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mb-4 group-hover:bg-amber-600 group-hover:text-white transition-colors">
-                  <Building2 className="w-6 h-6" />
+          {/* Cloud Images Count (Admin & Technician only) */}
+          {canViewCloudImages && (
+            <div
+              onClick={refreshCloudImagesCount}
+              className="bg-white p-4 rounded-xl border border-sky-200 shadow-sm hover:shadow-md transition-all cursor-pointer group relative overflow-hidden"
+              title="انقر لتحديث عدد الصور المرفوعة في السحابة"
+            >
+              <div className="absolute top-0 right-0 left-0 h-1 bg-sky-500" />
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-sky-800">الصور على السحابة</span>
+                <div className="w-8 h-8 rounded-lg bg-sky-100 text-sky-600 flex items-center justify-center group-hover:scale-110 transition-transform">
+                  <Cloud className={`w-4 h-4 ${isLoadingCloudCount ? 'animate-pulse' : ''}`} />
                 </div>
-                <h4 className="text-base font-bold text-slate-900 group-hover:text-amber-600 transition-colors">
-                  متابعة الصيانة الدورية
-                </h4>
-                <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                  جداول وقائية مخصصة لأنظمة التكييف، عدادات الزيوت والفلاتر، وتغيير بطاريات الأجهزة الطبية والمعدات.
-                </p>
               </div>
-
-              <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-400">
-                  صيانة وقائية
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="text-2xl font-black text-sky-700">
+                  {isLoadingCloudCount && cloudImagesCount === null
+                    ? '...'
+                    : cloudImagesCount !== null
+                    ? cloudImagesCount
+                    : '—'}
                 </span>
-                <button
-                  onClick={() => onNavigate('periodic')}
-                  className="flex items-center gap-1 text-xs font-bold text-amber-600 hover:text-amber-700 transition-colors"
-                >
-                  الجداول الدورية
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                </button>
+                <span className="text-[11px] text-sky-600 font-semibold">
+                  {cloudCountFromCache ? 'آخر عدد محفوظ' : 'صورة سحابية'}
+                </span>
               </div>
             </div>
           )}
 
-          {/* Card 4: الجرد والمطابقة (Admin & Technician) */}
-          {(currentUser?.role === 'admin' || currentUser?.role === 'technician') && (
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm hover:shadow-lg transition-all flex flex-col justify-between group">
-              <div>
-                <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-4 group-hover:bg-emerald-600 group-hover:text-white transition-colors">
-                  <ClipboardCheck className="w-6 h-6" />
-                </div>
-                <h4 className="text-base font-bold text-slate-900 group-hover:text-emerald-600 transition-colors">
-                  الجرد والمطابقة الدورية
-                </h4>
-                <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                  إنشاء دورات جرد دورية وسنوية، مسح الباركود، رصد الفروقات والمفقودات، واستخراج واعتماد محاضر الجرد.
-                </p>
-              </div>
-
-              <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-400">
-                  دورات الجرد
-                </span>
-                <button
-                  onClick={() => onNavigate('audit')}
-                  className="flex items-center gap-1 text-xs font-bold text-emerald-600 hover:text-emerald-700 transition-colors"
-                >
-                  فتح الجرد
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                </button>
+          {/* Local Images Count (Saved in current device IndexedDB) */}
+          <div
+            onClick={() => onNavigate('assets')}
+            className={`${
+              canViewCloudImages ? 'col-span-2 sm:col-span-1' : ''
+            } bg-white p-4 rounded-xl border border-teal-200 shadow-sm hover:shadow-md transition-all cursor-pointer group relative overflow-hidden`}
+            title="إجمالي الصور المحفوظة محلياً في ذاكرة هذا الجهاز"
+          >
+            <div className="absolute top-0 right-0 left-0 h-1 bg-teal-500" />
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-teal-800">الصور المحفوظة محلياً</span>
+              <div className="w-8 h-8 rounded-lg bg-teal-100 text-teal-600 flex items-center justify-center group-hover:scale-110 transition-transform">
+                <ImageIcon className="w-4 h-4" />
               </div>
             </div>
-          )}
-
-          {/* Card: السيتات والأدوات الجراحية */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm hover:shadow-lg transition-all flex flex-col justify-between group">
-            <div>
-              <div className="w-12 h-12 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center mb-4 group-hover:bg-purple-600 group-hover:text-white transition-colors">
-                <Scissors className="w-6 h-6" />
-              </div>
-              <h4 className="text-base font-bold text-slate-900 group-hover:text-purple-600 transition-colors">
-                السيتات والأدوات الجراحية
-              </h4>
-              <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                إدارة أطقم العمليات والتعقيم (CSSD)، توثيق محتويات السيتات، استيراد وتصدير الإكسل ومطابقة صور الأدوات تلقائياً.
-              </p>
-            </div>
-
-            <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-400">
-                أطقم الجراحة
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="text-2xl font-black text-teal-700">
+                {localImagesCount !== null ? localImagesCount : '...'}
               </span>
-              <button
-                onClick={() => onNavigate('surgical')}
-                className="flex items-center gap-1 text-xs font-bold text-purple-600 hover:text-purple-700 transition-colors"
-              >
-                فتح السيتات
-                <ArrowLeft className="w-3.5 h-3.5" />
-              </button>
+              <span className="text-[11px] text-teal-600 font-semibold">صورة على الجهاز</span>
             </div>
           </div>
-
-          {/* Card 5: إدارة المستخدمين (Admin only) */}
-          {currentUser?.role === 'admin' && (
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm hover:shadow-lg transition-all flex flex-col justify-between group">
-              <div>
-                <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-4 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
-                  <UsersIcon className="w-6 h-6" />
-                </div>
-                <h4 className="text-base font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">
-                  إدارة المستخدمين والصلاحيات
-                </h4>
-                <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                  إدارة حسابات الأدمن، الفنيين، ومشرفي الأقسام وتعيين الأقسام الخاصة بكل مشرف والتحكم الكامل بالصلاحيات.
-                </p>
-              </div>
-
-              <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-400">
-                  {activeUsersCount} مستخدم نشط
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={onOpenNewUser}
-                    className="p-1 rounded bg-indigo-50 text-indigo-600 hover:bg-indigo-100 text-xs font-bold"
-                    title="إضافة مستخدم جديد"
-                  >
-                    + إضافة
-                  </button>
-                  <button
-                    onClick={() => onNavigate('users')}
-                    className="flex items-center gap-1 text-xs font-bold text-indigo-600 hover:text-indigo-700 transition-colors"
-                  >
-                    إدارة
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       </div>
 
@@ -573,7 +490,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 سجل العمليات الأخير
               </h4>
               <button
-                onClick={() => onNavigate('history')}
+                onClick={() => (onOpenHistory ? onOpenHistory() : onNavigate('history'))}
                 className="text-xs font-semibold text-blue-600 hover:underline"
               >
                 عرض سجل الـ History الكامل

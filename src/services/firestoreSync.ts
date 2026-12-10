@@ -1855,6 +1855,9 @@ export class FirestoreSyncService {
           abortSignal
         );
         totalDocs = countSnap.data().count || 0;
+        try {
+          localStorage.setItem('asset_cloud_images_count_cache', String(totalDocs));
+        } catch {}
         if (totalDocs === 0) {
           countKnownEmpty = true;
         }
@@ -1874,7 +1877,7 @@ export class FirestoreSyncService {
         };
       }
 
-      const PAGE_SIZE = 25;
+      const PAGE_SIZE = 5;
       let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
       let processedCount = 0;
       let pageNum = 0;
@@ -2051,6 +2054,38 @@ export class FirestoreSyncService {
     }
   }
 
+  /**
+   * Fetches total count of images stored in Firebase cloud (asset_cloud_images)
+   * without downloading image payloads, with cached fallback when offline.
+   */
+  static async getCloudImagesCount(): Promise<{ count: number | null; fromCache: boolean }> {
+    const CACHE_KEY = 'asset_cloud_images_count_cache';
+    try {
+      const imgCollRef = collection(db, 'asset_cloud_images');
+      const countSnap = await withTimeout(
+        getCountFromServer(imgCollRef),
+        8000,
+        'تجاوز جلب عدد صور السحابة المهلة الزمنية.'
+      );
+      const count = countSnap.data().count ?? 0;
+      try {
+        localStorage.setItem(CACHE_KEY, String(count));
+      } catch {}
+      return { count, fromCache: false };
+    } catch {
+      try {
+        const cached = localStorage.getItem(CACHE_KEY);
+        if (cached !== null) {
+          const parsed = parseInt(cached, 10);
+          if (!Number.isNaN(parsed)) {
+            return { count: parsed, fromCache: true };
+          }
+        }
+      } catch {}
+      return { count: null, fromCache: false };
+    }
+  }
+
   private static async deleteCollectionInBatches(
     colName: string,
     label: string,
@@ -2164,6 +2199,10 @@ export class FirestoreSyncService {
         20000,
         'انتهت مهلة حفظ الإعدادات الأولية في السحابة.'
       );
+
+      try {
+        localStorage.setItem('asset_cloud_images_count_cache', '0');
+      } catch {}
 
       this.backendUnavailable = false;
       this.quotaExceeded = false;

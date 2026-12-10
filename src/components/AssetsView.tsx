@@ -33,7 +33,7 @@ import {
   ArrowUpDown,
 } from 'lucide-react';
 import { Asset, DeviceStatus, ImageImportReport, PeriodicMaintenanceRecord, User } from '../types';
-import { StorageService, getImageFromDB } from '../services/storage';
+import { StorageService, getImageFromDB, getAllImageMetadataFromDB } from '../services/storage';
 import { ExcelUtils } from '../utils/excelImportExport';
 import {
   AssetImage,
@@ -139,6 +139,54 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
 
   // Camera Scanner Modal State
   const [showCameraScanner, setShowCameraScanner] = useState(false);
+
+  // Track local IndexedDB image keys to compute accurate image counts per department
+  const [localImageKeys, setLocalImageKeys] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    let active = true;
+    const loadKeys = async () => {
+      try {
+        const meta = await getAllImageMetadataFromDB();
+        if (!active) return;
+        const keys = new Set<string>();
+        meta.forEach((m) => {
+          const clean = m.customId.trim().toLowerCase();
+          if (clean) {
+            keys.add(clean);
+            const stripped = clean.replace(/[\s\-_.:/()#]/g, '');
+            if (stripped) keys.add(stripped);
+          }
+        });
+        setLocalImageKeys(keys);
+      } catch {}
+    };
+    loadKeys();
+    const handleImageUpdate = () => loadKeys();
+    window.addEventListener('asset-image-loaded', handleImageUpdate);
+    window.addEventListener('asset-all-images-downloaded', handleImageUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener('asset-image-loaded', handleImageUpdate);
+      window.removeEventListener('asset-all-images-downloaded', handleImageUpdate);
+    };
+  }, [assets]);
+
+  const countAssetsWithImages = (list: Asset[]) => {
+    let count = 0;
+    for (const a of list) {
+      const cid = (a.customId || '').trim().toLowerCase();
+      const cidNorm = cid.replace(/[\s\-_.:/()#]/g, '');
+      if (
+        a.hasCloudImage ||
+        (a.imageUrl && a.imageUrl.trim() !== '') ||
+        (cid && (localImageKeys.has(cid) || (cidNorm && localImageKeys.has(cidNorm))))
+      ) {
+        count++;
+      }
+    }
+    return count;
+  };
 
   // Safe list
   const safeAssets = useMemo(() => (Array.isArray(assets) ? assets : []), [assets]);
@@ -1330,6 +1378,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
                 );
                 const subs = Array.from(departmentsHierarchy[deptName] || []);
                 const faultyCount = deptAssets.filter((a) => a.status === 'عاطل').length;
+                const deptImagesCount = countAssetsWithImages(deptAssets);
 
                 return (
                   <div
@@ -1377,10 +1426,12 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
                         {deptName}
                       </h4>
 
-                      <div className="mt-3 flex items-center gap-3 text-xs text-slate-500">
+                      <div className="mt-3 flex items-center flex-wrap gap-x-2.5 gap-y-1 text-xs text-slate-500">
                         <span>{deptAssets.length} جهاز</span>
                         <span>•</span>
                         <span>{subs.length} أقسام فرعية</span>
+                        <span>•</span>
+                        <span className="text-teal-700 font-semibold">{deptImagesCount} صورة</span>
                         {faultyCount > 0 && (
                           <>
                             <span>•</span>
@@ -1458,6 +1509,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
                   a.mainDepartment.trim() === selectedDept.trim() &&
                   (a.subDepartment ? a.subDepartment.trim() : a.mainDepartment.trim()) === subName.trim()
               );
+              const subImagesCount = countAssetsWithImages(subAssets);
 
               return (
                 <div
@@ -1505,8 +1557,12 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
                       {subName}
                     </h4>
 
-                    <p className="text-xs text-slate-500 mt-2">
-                      يحتوي على <span className="font-bold text-slate-800">{subAssets.length}</span> جهاز
+                    <p className="text-xs text-slate-500 mt-2 flex items-center flex-wrap gap-2">
+                      <span>
+                        يحتوي على <span className="font-bold text-slate-800">{subAssets.length}</span> جهاز
+                      </span>
+                      <span>•</span>
+                      <span className="text-teal-700 font-semibold">{subImagesCount} صورة</span>
                     </p>
                   </div>
 
