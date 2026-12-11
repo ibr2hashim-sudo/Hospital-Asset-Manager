@@ -592,7 +592,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
       className="bg-white rounded-2xl border border-slate-200/80 shadow-sm hover:shadow-md transition-all overflow-hidden flex flex-col justify-between group"
     >
       {/* Top Image & Status Banner */}
-      <div className="relative h-44 bg-slate-100 flex items-center justify-center overflow-hidden">
+      <div className="relative h-48 bg-slate-100 flex items-center justify-center overflow-hidden">
         <AssetImage
           src={asset.imageUrl}
           hasCloudImage={asset.hasCloudImage}
@@ -600,7 +600,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
           serialNumber={asset.serialNumber}
           deviceName={asset.deviceName}
           alt={asset.deviceName}
-          className="w-full h-full object-cover"
+          className="w-full h-full object-contain p-1"
           containerClassName="w-full h-full flex items-center justify-center relative bg-slate-100"
         />
 
@@ -831,7 +831,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
                       serialNumber={asset.serialNumber}
                       deviceName={asset.deviceName}
                       alt={asset.deviceName}
-                      className="w-full h-full object-cover pointer-events-none"
+                      className="w-full h-full object-contain pointer-events-none"
                       containerClassName="w-full h-full flex items-center justify-center bg-slate-100"
                     />
                   </div>
@@ -2215,8 +2215,8 @@ const AddEditAssetModal: React.FC<AddEditAssetModalProps> = ({
   const calculatedDifference = Number(currentQuantity || 0) - Number(bookQuantity || 0);
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-2xl my-8 space-y-5">
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center p-4 overflow-y-auto">
+      <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-2xl my-auto space-y-5">
         <div className="flex items-center justify-between border-b pb-3">
           <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
             <Package className="w-5 h-5 text-blue-600" />
@@ -2491,12 +2491,23 @@ const AddEditAssetModal: React.FC<AddEditAssetModalProps> = ({
                           <input
                             type="number"
                             min={1}
-                            value={accItem.quantity ?? 1}
-                            onChange={(e) =>
-                              handleUpdateAccessoryRow(idx, {
-                                quantity: Math.max(1, Number(e.target.value) || 1),
-                              })
-                            }
+                            value={accItem.quantity === 0 ? '' : (accItem.quantity ?? 1)}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === '') {
+                                handleUpdateAccessoryRow(idx, { quantity: 0 });
+                                return;
+                              }
+                              const parsed = parseInt(raw, 10);
+                              if (!Number.isNaN(parsed)) {
+                                handleUpdateAccessoryRow(idx, { quantity: Math.max(1, parsed) });
+                              }
+                            }}
+                            onBlur={() => {
+                              if (!accItem.quantity || accItem.quantity < 1) {
+                                handleUpdateAccessoryRow(idx, { quantity: 1 });
+                              }
+                            }}
                             className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-center font-mono focus:border-blue-500 focus:outline-none"
                           />
                         </div>
@@ -2779,8 +2790,8 @@ const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl my-8 space-y-5 text-right">
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-start justify-center p-4 overflow-y-auto">
+      <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl my-auto space-y-5 text-right">
         <div className="flex items-center justify-between border-b pb-3">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="px-2.5 py-0.5 rounded-lg bg-blue-600 text-white text-xs font-mono font-bold">
@@ -2803,9 +2814,9 @@ const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
 
         {/* Image Display & Save Button */}
         <div className="space-y-2">
-          <div className="h-64 w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-100 flex items-center justify-center relative">
+          <div className="w-full min-h-56 max-h-[60vh] rounded-xl overflow-hidden border border-slate-200 bg-slate-100 flex items-center justify-center relative">
             {isLoadingCloudImage && !loadedImage ? (
-              <div className="flex flex-col items-center justify-center gap-2 text-slate-500 py-6">
+              <div className="flex flex-col items-center justify-center gap-2 text-slate-500 py-10">
                 <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
                 <span className="text-xs font-semibold text-slate-600">
                   جاري جلب صورة الجهاز من السحابة...
@@ -2813,14 +2824,14 @@ const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
               </div>
             ) : loadedImage ? (
               <div
-                className="w-full h-full relative group cursor-pointer flex items-center justify-center bg-slate-900/5"
+                className="w-full relative group cursor-pointer flex items-center justify-center bg-slate-900/5 p-2"
                 onClick={() => setShowModalLightbox(true)}
                 title="انقر لتكبير ومعاينة الصورة"
               >
                 <img
                   src={normalizeImageUrl(loadedImage) || loadedImage}
                   alt={asset.deviceName || asset.customId}
-                  className="w-full h-full object-contain"
+                  className="max-w-full max-h-[56vh] w-auto h-auto object-contain rounded-lg"
                 />
                 <div className="absolute inset-0 bg-slate-950/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
                   <span className="p-2 rounded-full bg-white/90 text-slate-800 shadow-md">
@@ -2829,7 +2840,7 @@ const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="flex flex-col items-center justify-center gap-2 text-slate-400 py-6">
+              <div className="flex flex-col items-center justify-center gap-2 text-slate-400 py-10">
                 <ImageIcon className="w-10 h-10 text-slate-300" />
                 <span className="text-xs font-semibold">لا توجد صورة متوفرة لهذا الجهاز</span>
               </div>
@@ -3007,11 +3018,15 @@ const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-blue-900">{acc.name}</span>
-                      {(acc.quantity ?? 1) > 1 && (
-                        <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[10px] font-black font-mono">
-                          الكمية: {acc.quantity}
-                        </span>
-                      )}
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-black font-mono ${
+                          (acc.quantity ?? 1) > 1
+                            ? 'bg-blue-100 text-blue-800'
+                            : 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        الكمية: {acc.quantity ?? 1}
+                      </span>
                     </div>
                     {(acc.serialNumber || acc.notes) && (
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
