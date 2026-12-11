@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { SystemSettings, User } from '../types';
 import { DEFAULT_SYSTEM_SETTINGS } from '../services/systemSettings';
+import { canAccessSurgicalSets } from '../utils/permissions';
 
 interface NavbarProps {
   currentUser: User | null;
@@ -190,18 +191,20 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             )}
 
-            {/* Surgical Sets & Trays */}
-            <button
-              onClick={() => setActiveTab('surgical')}
-              className={`px-2.5 xl:px-3 py-1.5 rounded-lg text-xs xl:text-sm font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'surgical'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
-              }`}
-            >
-              <Scissors className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
-              <span>{labels.surgical}</span>
-            </button>
+            {/* Surgical Sets & Trays (Admin, Technician, and Operations Supervisor only) */}
+            {canAccessSurgicalSets(currentUser) && (
+              <button
+                onClick={() => setActiveTab('surgical')}
+                className={`px-2.5 xl:px-3 py-1.5 rounded-lg text-xs xl:text-sm font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                  activeTab === 'surgical'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
+                }`}
+              >
+                <Scissors className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                <span>{labels.surgical}</span>
+              </button>
+            )}
 
             {/* System Settings & Users: Admin only */}
             {currentUser?.role === 'admin' && (
@@ -396,14 +399,16 @@ export const Navbar: React.FC<NavbarProps> = ({
               {labels.audit}
             </button>
           )}
-          <button
-            onClick={() => setActiveTab('surgical')}
-            className={`px-3 py-1.5 rounded-lg font-medium whitespace-nowrap ${
-              activeTab === 'surgical' ? 'bg-blue-600 text-white' : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            {labels.surgical}
-          </button>
+          {canAccessSurgicalSets(currentUser) && (
+            <button
+              onClick={() => setActiveTab('surgical')}
+              className={`px-3 py-1.5 rounded-lg font-medium whitespace-nowrap ${
+                activeTab === 'surgical' ? 'bg-blue-600 text-white' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {labels.surgical}
+            </button>
+          )}
           {currentUser?.role === 'admin' && (
             <button
               onClick={() => setActiveTab('users')}

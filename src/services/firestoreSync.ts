@@ -37,6 +37,7 @@ import {
   StorageService,
 } from './storage';
 import { SystemSettingsService } from './systemSettings';
+import { isOperationsDepartment } from '../utils/permissions';
 
 function cleanForFirestore<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj, (_, v) => (v === undefined ? null : v)));
@@ -1537,8 +1538,11 @@ export class FirestoreSyncService {
 
     try {
       const pullNow = new Date().toISOString();
+      const isOperationsDept = isOperationsDepartment(dept);
       let deptAssetsCount = 0;
       let deptTicketsCount = 0;
+      let surgicalSetsCount = 0;
+      let surgicalInstrumentsCount = 0;
 
       // 1. Sync users & system branding/categories first
       const usersSyncRes = await this.syncUsersFromCloud();
@@ -1610,7 +1614,104 @@ export class FirestoreSyncService {
       );
       localStorage.setItem('asset_mgmt_tickets', JSON.stringify([...remoteDeptTickets, ...otherTickets]));
 
-      // 4. Sync categories & system branding
+      // 4. Operations Department Supervisor: also pull surgical sets & instruments (read-only)
+      if (isOperationsDept) {
+        let syncedMeta: Record<string, number> = {};
+        try {
+          syncedMeta = JSON.parse(localStorage.getItem('asset_synced_images_timestamps') || '{}');
+        } catch {}
+
+        const localSets: SurgicalSet[] = (() => {
+          try {
+            return JSON.parse(localStorage.getItem('asset_mgmt_surgical_sets') || '[]');
+          } catch {
+            return [];
+          }
+        })();
+        const localSetsById = new Map<string, SurgicalSet>();
+        localSets.forEach((s) => {
+          if (s.id) localSetsById.set(s.id, s);
+        });
+
+        const setsSnap = await withTimeout(
+          getDocs(collection(db, 'surgical_sets')),
+          20000,
+          'انتهت مهلة جلب السيتات الجراحية من السحابة.'
+        );
+        const remoteSets: SurgicalSet[] = [];
+        setsSnap.forEach((d) => {
+          const remote = d.data() as SurgicalSet;
+          if (!remote.syncedAt) remote.syncedAt = remote.updatedAt || pullNow;
+          const existingLocal = localSetsById.get(remote.id);
+          if (existingLocal) {
+            if (!remote.imageUrl && existingLocal.imageUrl) {
+              remote.imageUrl = existingLocal.imageUrl;
+            }
+            if (existingLocal.hasCloudImage) {
+              remote.hasCloudImage = true;
+            }
+          }
+          if (!remote.imageUrl && remote.code) {
+            const setCodeKey = remote.code.trim().toLowerCase();
+            const setIdKey = `set_${remote.id}`.toLowerCase();
+            if (syncedMeta[setIdKey]) {
+              remote.hasCloudImage = true;
+              remote.imageUrl = `idb://set_${remote.id}`;
+            } else if (syncedMeta[setCodeKey]) {
+              remote.hasCloudImage = true;
+              remote.imageUrl = `idb://${remote.code}`;
+            }
+          }
+          remoteSets.push(remote);
+        });
+        surgicalSetsCount = remoteSets.length;
+        localStorage.setItem('asset_mgmt_surgical_sets', JSON.stringify(remoteSets));
+
+        const localInsts: SurgicalInstrument[] = (() => {
+          try {
+            return JSON.parse(localStorage.getItem('asset_mgmt_surgical_instruments') || '[]');
+          } catch {
+            return [];
+          }
+        })();
+        const localInstsById = new Map<string, SurgicalInstrument>();
+        localInsts.forEach((inst) => {
+          if (inst.id) localInstsById.set(inst.id, inst);
+        });
+
+        const instSnap = await withTimeout(
+          getDocs(collection(db, 'surgical_instruments')),
+          20000,
+          'انتهت مهلة جلب الأدوات الجراحية من السحابة.'
+        );
+        const remoteInsts: SurgicalInstrument[] = [];
+        instSnap.forEach((d) => {
+          const remote = d.data() as SurgicalInstrument;
+          if (!remote.syncedAt) remote.syncedAt = remote.updatedAt || pullNow;
+          const existingLocal = localInstsById.get(remote.id);
+          if (existingLocal) {
+            if (!remote.imageUrl && existingLocal.imageUrl) {
+              remote.imageUrl = existingLocal.imageUrl;
+            }
+            if (existingLocal.hasCloudImage) {
+              remote.hasCloudImage = true;
+            }
+          }
+          if (!remote.imageUrl && remote.code && syncedMeta[remote.code.trim().toLowerCase()]) {
+            remote.hasCloudImage = true;
+            remote.imageUrl = `idb://${remote.code}`;
+          }
+          remoteInsts.push(remote);
+        });
+        surgicalInstrumentsCount = remoteInsts.length;
+        localStorage.setItem('asset_mgmt_surgical_instruments', JSON.stringify(remoteInsts));
+
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('surgical-data-updated'));
+        }
+      }
+
+      // 5. Sync categories & system branding
       const catSnap = await getDoc(doc(db, 'settings', 'categories'));
       if (catSnap.exists()) {
         const catData = catSnap.data();
@@ -1633,7 +1734,9 @@ export class FirestoreSyncService {
 
       return {
         success: true,
-        message: `تم جلب وتحديث بيانات قسم (${dept}) بنجاح: (${deptAssetsCount} جهاز و${deptTicketsCount} بلاغ صيانة).`,
+        message: isOperationsDept
+          ? `تم جلب وتحديث بيانات قسم (${dept}) بنجاح: (${deptAssetsCount} جهاز، ${deptTicketsCount} بلاغ صيانة، ${surgicalSetsCount} سيت جراحي، و${surgicalInstrumentsCount} أداة جراحية).`
+          : `تم جلب وتحديث بيانات قسم (${dept}) بنجاح: (${deptAssetsCount} جهاز و${deptTicketsCount} بلاغ صيانة).`,
       };
     } catch (err: any) {
       this.handleSyncError('pullDepartmentCloudDataToLocal', err);
@@ -2201,6 +2304,7 @@ export class FirestoreSyncService {
       };
     }
 
+    const isOperationsDept = isOperationsDepartment(dept);
     let downloaded = 0;
     let skipped = 0;
     const syncedMeta: Record<string, number> = (() => {
@@ -2240,10 +2344,60 @@ export class FirestoreSyncService {
         console.warn('Could not update department assets image flags:', e);
       }
 
+      if (isOperationsDept) {
+        try {
+          const setsStr = localStorage.getItem('asset_mgmt_surgical_sets');
+          if (setsStr) {
+            const sets: SurgicalSet[] = JSON.parse(setsStr);
+            let setsModified = false;
+            sets.forEach((s) => {
+              const codeKey = s.code?.trim().toLowerCase();
+              const idKey = `set_${s.id}`.toLowerCase();
+              if ((codeKey && syncedMeta[codeKey]) || syncedMeta[idKey]) {
+                if (!s.hasCloudImage || !s.imageUrl) {
+                  s.hasCloudImage = true;
+                  if (!s.imageUrl) {
+                    s.imageUrl = syncedMeta[idKey] ? `idb://set_${s.id}` : `idb://${s.code}`;
+                  }
+                  setsModified = true;
+                }
+              }
+            });
+            if (setsModified) {
+              localStorage.setItem('asset_mgmt_surgical_sets', JSON.stringify(sets));
+            }
+          }
+
+          const instStr = localStorage.getItem('asset_mgmt_surgical_instruments');
+          if (instStr) {
+            const insts: SurgicalInstrument[] = JSON.parse(instStr);
+            let instModified = false;
+            insts.forEach((inst) => {
+              const k = inst.code?.trim().toLowerCase();
+              if (k && syncedMeta[k]) {
+                if (!inst.hasCloudImage || !inst.imageUrl) {
+                  inst.hasCloudImage = true;
+                  if (!inst.imageUrl) inst.imageUrl = `idb://${inst.code}`;
+                  instModified = true;
+                }
+              }
+            });
+            if (instModified) {
+              localStorage.setItem('asset_mgmt_surgical_instruments', JSON.stringify(insts));
+            }
+          }
+        } catch (e) {
+          console.warn('Could not update surgical images flags:', e);
+        }
+      }
+
       if (downloaded > 0 && typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('asset-all-images-downloaded', { detail: { count: downloaded } })
         );
+        if (isOperationsDept) {
+          window.dispatchEvent(new CustomEvent('surgical-data-updated'));
+        }
       }
     };
 
@@ -2257,10 +2411,17 @@ export class FirestoreSyncService {
         };
       }
 
-      onProgress?.(0, 0, `جاري فحص أجهزة قسم (${dept}) والذاكرة المحلية...`, {
-        downloaded: 0,
-        skipped: 0,
-      });
+      onProgress?.(
+        0,
+        0,
+        isOperationsDept
+          ? `جاري فحص أجهزة وأدوات قسم (${dept}) والذاكرة المحلية...`
+          : `جاري فحص أجهزة قسم (${dept}) والذاكرة المحلية...`,
+        {
+          downloaded: 0,
+          skipped: 0,
+        }
+      );
 
       // 1. Resolve department assets (prefer local cache, fallback to Firestore department query)
       let allLocalAssets: Asset[] = [];
@@ -2292,7 +2453,57 @@ export class FirestoreSyncService {
         }
       }
 
-      if (deptAssets.length === 0) {
+      // 1b. If Operations department, also resolve surgical sets & instruments
+      let surgicalSets: SurgicalSet[] = [];
+      let surgicalInstruments: SurgicalInstrument[] = [];
+
+      if (isOperationsDept) {
+        try {
+          surgicalSets = JSON.parse(localStorage.getItem('asset_mgmt_surgical_sets') || '[]');
+        } catch {
+          surgicalSets = [];
+        }
+        if (surgicalSets.length === 0) {
+          const setsSnap = await raceWithAbortAndTimeout(
+            getDocs(collection(db, 'surgical_sets')),
+            20000,
+            'انتهت مهلة جلب قائمة السيتات الجراحية من السحابة.',
+            abortSignal
+          );
+          setsSnap.forEach((d) => surgicalSets.push(d.data() as SurgicalSet));
+          if (surgicalSets.length > 0) {
+            localStorage.setItem('asset_mgmt_surgical_sets', JSON.stringify(surgicalSets));
+          }
+        }
+
+        try {
+          surgicalInstruments = JSON.parse(
+            localStorage.getItem('asset_mgmt_surgical_instruments') || '[]'
+          );
+        } catch {
+          surgicalInstruments = [];
+        }
+        if (surgicalInstruments.length === 0) {
+          const instSnap = await raceWithAbortAndTimeout(
+            getDocs(collection(db, 'surgical_instruments')),
+            20000,
+            'انتهت مهلة جلب قائمة الأدوات الجراحية من السحابة.',
+            abortSignal
+          );
+          instSnap.forEach((d) => surgicalInstruments.push(d.data() as SurgicalInstrument));
+          if (surgicalInstruments.length > 0) {
+            localStorage.setItem(
+              'asset_mgmt_surgical_instruments',
+              JSON.stringify(surgicalInstruments)
+            );
+          }
+        }
+      }
+
+      if (
+        deptAssets.length === 0 &&
+        (!isOperationsDept || (surgicalSets.length === 0 && surgicalInstruments.length === 0))
+      ) {
         return {
           success: true,
           message: `لا توجد أجهزة مسجلة لقسم (${dept}) حالياً.`,
@@ -2300,8 +2511,9 @@ export class FirestoreSyncService {
         };
       }
 
-      // Deduplicate by customId (skipping assets whose imageUrl is strictly an external http link without cloud flag)
-      const uniqueTargetsMap = new Map<string, Asset>();
+      // Deduplicate target lookup keys by Firestore image docId
+      const uniqueTargetsMap = new Map<string, { lookupKey: string }>();
+
       deptAssets.forEach((a) => {
         const cid = a.customId?.trim();
         if (!cid) return;
@@ -2310,15 +2522,55 @@ export class FirestoreSyncService {
         if (isExternalOnly) return;
         const docKey = toImageDocId(cid);
         if (!uniqueTargetsMap.has(docKey)) {
-          uniqueTargetsMap.set(docKey, a);
+          uniqueTargetsMap.set(docKey, { lookupKey: cid });
         }
       });
+
+      if (isOperationsDept) {
+        surgicalSets.forEach((s) => {
+          const isExternalOnly =
+            !!s.imageUrl && s.imageUrl.startsWith('http') && !s.hasCloudImage;
+          if (isExternalOnly) return;
+
+          if (s.imageUrl && s.imageUrl.startsWith('idb://')) {
+            const idbKey = s.imageUrl.replace('idb://', '').trim();
+            if (idbKey) {
+              const docKey = toImageDocId(idbKey);
+              if (!uniqueTargetsMap.has(docKey)) {
+                uniqueTargetsMap.set(docKey, { lookupKey: idbKey });
+              }
+            }
+          }
+
+          const sCode = s.code?.trim();
+          if (sCode) {
+            const docKey = toImageDocId(sCode);
+            if (!uniqueTargetsMap.has(docKey)) {
+              uniqueTargetsMap.set(docKey, { lookupKey: sCode });
+            }
+          }
+        });
+
+        surgicalInstruments.forEach((inst) => {
+          const iCode = inst.code?.trim();
+          if (!iCode) return;
+          const isExternalOnly =
+            !!inst.imageUrl && inst.imageUrl.startsWith('http') && !inst.hasCloudImage;
+          if (isExternalOnly) return;
+          const docKey = toImageDocId(iCode);
+          if (!uniqueTargetsMap.has(docKey)) {
+            uniqueTargetsMap.set(docKey, { lookupKey: iCode });
+          }
+        });
+      }
 
       const targets = Array.from(uniqueTargetsMap.entries());
       if (targets.length === 0) {
         return {
           success: true,
-          message: `لا توجد صور سحابية مطلوبة لأجهزة قسم (${dept}).`,
+          message: isOperationsDept
+            ? `لا توجد صور سحابية مطلوبة لأجهزة أو أدوات قسم (${dept}).`
+            : `لا توجد صور سحابية مطلوبة لأجهزة قسم (${dept}).`,
           count: 0,
         };
       }
@@ -2370,9 +2622,9 @@ export class FirestoreSyncService {
             throw new DownloadAbortedError();
           }
 
-          const [, asset] = batch[i];
+          const [, target] = batch[i];
           const docSnap = snaps[i];
-          const customId = asset.customId.trim();
+          const customId = target.lookupKey.trim();
           const cleanK = customId.toLowerCase();
           const strippedK = cleanK.replace(/[-_/\s]/g, '');
           processedCount++;
@@ -2384,11 +2636,14 @@ export class FirestoreSyncService {
 
           const data = docSnap.data();
           const resolvedId = (data.customId || customId).trim();
+          const resolvedCleanK = resolvedId.toLowerCase();
           const dataUrl = data.dataUrl;
           const cloudUpdatedAt = typeof data.updatedAt === 'number' ? data.updatedAt : 0;
 
           const localEntry =
-            localImagesMap.get(cleanK) || localImagesMap.get(strippedK);
+            localImagesMap.get(cleanK) ||
+            localImagesMap.get(resolvedCleanK) ||
+            localImagesMap.get(strippedK);
           const alreadyExistsLocally = !!(
             localEntry?.hasData &&
             (!cloudUpdatedAt || !localEntry.updatedAt || localEntry.updatedAt >= cloudUpdatedAt)
@@ -2396,7 +2651,9 @@ export class FirestoreSyncService {
 
           if (alreadyExistsLocally) {
             skipped++;
-            syncedMeta[cleanK] = localEntry?.updatedAt || Date.now();
+            const ts = localEntry?.updatedAt || Date.now();
+            syncedMeta[cleanK] = ts;
+            syncedMeta[resolvedCleanK] = ts;
             onProgress?.(processedCount, totalTargets, resolvedId, { downloaded, skipped });
           } else {
             onProgress?.(processedCount, totalTargets, resolvedId, { downloaded, skipped });
@@ -2407,8 +2664,11 @@ export class FirestoreSyncService {
                 'انتهت مهلة حفظ الصورة في الذاكرة المحلية.',
                 abortSignal
               );
-              syncedMeta[cleanK] = cloudUpdatedAt || Date.now();
-              localImagesMap.set(cleanK, { updatedAt: syncedMeta[cleanK], hasData: true });
+              const ts = cloudUpdatedAt || Date.now();
+              syncedMeta[cleanK] = ts;
+              syncedMeta[resolvedCleanK] = ts;
+              localImagesMap.set(cleanK, { updatedAt: ts, hasData: true });
+              localImagesMap.set(resolvedCleanK, { updatedAt: ts, hasData: true });
               downloaded++;
             }
           }

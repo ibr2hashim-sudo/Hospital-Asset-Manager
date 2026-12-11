@@ -60,6 +60,7 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
 }) => {
   const isAdmin = currentUser?.role === 'admin';
   const isTechnician = currentUser?.role === 'technician';
+  const isSupervisor = currentUser?.role === 'supervisor';
   const canViewStats = isAdmin || isTechnician;
 
   const [sets, setSets] = useState<SurgicalSet[]>([]);
@@ -202,6 +203,21 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
         setInstruments(inst);
       }
     });
+
+    const handleExternalRefresh = () => {
+      const s = SurgicalService.getSets();
+      const inst = SurgicalService.getInstruments();
+      setSets(s);
+      setInstruments(inst);
+      setActiveSet((prev) => (prev ? s.find((x) => x.id === prev.id) || null : null));
+    };
+
+    window.addEventListener('surgical-data-updated', handleExternalRefresh);
+    window.addEventListener('asset-all-images-downloaded', handleExternalRefresh);
+    return () => {
+      window.removeEventListener('surgical-data-updated', handleExternalRefresh);
+      window.removeEventListener('asset-all-images-downloaded', handleExternalRefresh);
+    };
   }, []);
 
   // Summary Metrics
@@ -611,9 +627,17 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
       {/* ========================================================================= */}
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-950 rounded-3xl p-6 text-white shadow-xl border border-slate-800 flex flex-col md:flex-row items-center justify-between gap-6 relative overflow-hidden">
         <div className="space-y-2 text-right z-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/20 text-blue-300 text-xs font-bold border border-blue-400/30">
-            <Scissors className="w-3.5 h-3.5" />
-            <span>نظام إدارة أطقم وسيتات الأدوات الجراحية (CSSD & Trays)</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/20 text-blue-300 text-xs font-bold border border-blue-400/30">
+              <Scissors className="w-3.5 h-3.5" />
+              <span>نظام إدارة أطقم وسيتات الأدوات الجراحية (CSSD & Trays)</span>
+            </div>
+            {isSupervisor && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 text-amber-200 text-xs font-bold border border-amber-400/30">
+                <Eye className="w-3.5 h-3.5" />
+                <span>وضع العرض فقط</span>
+              </div>
+            )}
           </div>
           <h2 className="text-2xl font-black tracking-tight text-white">
             السيتات والأدوات الجراحية
@@ -940,10 +964,14 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                               <SyncStatusBadge
                                 item={set}
                                 size="xs"
-                                onSyncNow={async () => {
-                                  await FirestoreSyncService.syncSurgicalSet(set);
-                                  loadData();
-                                }}
+                                onSyncNow={
+                                  isSupervisor
+                                    ? undefined
+                                    : async () => {
+                                        await FirestoreSyncService.syncSurgicalSet(set);
+                                        loadData();
+                                      }
+                                }
                               />
                             </div>
                             <h3 className="text-sm font-bold text-slate-900 mt-1 leading-snug">
@@ -1100,10 +1128,14 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                   <SyncStatusBadge
                     item={activeSet}
                     size="sm"
-                    onSyncNow={async () => {
-                      await FirestoreSyncService.syncSurgicalSet(activeSet);
-                      loadData();
-                    }}
+                    onSyncNow={
+                      isSupervisor
+                        ? undefined
+                        : async () => {
+                            await FirestoreSyncService.syncSurgicalSet(activeSet);
+                            loadData();
+                          }
+                    }
                   />
                 </div>
                 <div className="flex items-center gap-3 text-xs text-slate-500 mt-1 flex-wrap">
@@ -1140,28 +1172,32 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
 
             {/* Actions for this specific set */}
             <div className="flex flex-wrap items-center gap-2 self-stretch md:self-auto justify-end">
-              {/* Set Cover Image Button */}
-              <button
-                onClick={() => {
-                  setTargetSetForImage(activeSet);
-                  setCoverInputRef.current?.click();
-                }}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
-                title="تغيير أو اختيار صورة الغلاف الرئيسية لهذا السيت"
-              >
-                <Camera className="w-4 h-4" />
-                <span>صورة غلاف السيت</span>
-              </button>
+              {/* Set Cover Image Button (Admin & Technician only; hidden for read-only supervisors) */}
+              {!isSupervisor && (
+                <button
+                  onClick={() => {
+                    setTargetSetForImage(activeSet);
+                    setCoverInputRef.current?.click();
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                  title="تغيير أو اختيار صورة الغلاف الرئيسية لهذا السيت"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>صورة غلاف السيت</span>
+                </button>
+              )}
 
-              {/* Checklist / Count Button */}
-              <button
-                onClick={() => setShowChecklistModal(true)}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition-colors"
-                title="جرد ومطابقة محتويات السيت السريع"
-              >
-                <PackageCheck className="w-4 h-4" />
-                <span>جرد وفحص السيت</span>
-              </button>
+              {/* Checklist / Count Button (Admin & Technician only; hidden for read-only supervisors) */}
+              {!isSupervisor && (
+                <button
+                  onClick={() => setShowChecklistModal(true)}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition-colors"
+                  title="جرد ومطابقة محتويات السيت السريع"
+                >
+                  <PackageCheck className="w-4 h-4" />
+                  <span>جرد وفحص السيت</span>
+                </button>
+              )}
 
               {/* Admin Actions inside Active Set */}
               {isAdmin && (
@@ -1330,10 +1366,14 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                               item={inst}
                               size="xs"
                               variant="icon-only"
-                              onSyncNow={async () => {
-                                await FirestoreSyncService.syncSurgicalInstrument(inst);
-                                loadData();
-                              }}
+                              onSyncNow={
+                                isSupervisor
+                                  ? undefined
+                                  : async () => {
+                                      await FirestoreSyncService.syncSurgicalInstrument(inst);
+                                      loadData();
+                                    }
+                              }
                             />
                           </div>
                         </td>
@@ -1470,7 +1510,9 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                         fallbackIcon={
                           <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 p-2 text-center">
                             <Scissors className="w-7 h-7 mb-1 opacity-50" />
-                            <span className="text-[10px] font-bold text-slate-400">معاينة / إضافة</span>
+                            <span className="text-[10px] font-bold text-slate-400">
+                              {isAdmin ? 'معاينة / إضافة' : 'لا توجد صورة'}
+                            </span>
                           </div>
                         }
                       />
@@ -1486,10 +1528,14 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                           item={inst}
                           size="xs"
                           variant="icon-only"
-                          onSyncNow={async () => {
-                            await FirestoreSyncService.syncSurgicalInstrument(inst);
-                            loadData();
-                          }}
+                          onSyncNow={
+                            isSupervisor
+                              ? undefined
+                              : async () => {
+                                  await FirestoreSyncService.syncSurgicalInstrument(inst);
+                                  loadData();
+                                }
+                          }
                         />
                       </div>
                     </div>
@@ -1720,9 +1766,9 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL: FAST TRAY CHECKLIST & COUNT SHEET */}
+      {/* MODAL: FAST TRAY CHECKLIST & COUNT SHEET (Hidden for read-only supervisors) */}
       {/* ========================================================================= */}
-      {showChecklistModal && activeSet && (
+      {!isSupervisor && showChecklistModal && activeSet && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl max-w-3xl w-full p-6 shadow-2xl space-y-4 text-right max-h-[90vh] flex flex-col">
             <div className="flex items-center justify-between border-b pb-3">
@@ -1890,7 +1936,7 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
       {/* ========================================================================= */}
       {/* MODAL: ADD / EDIT SURGICAL SET */}
       {/* ========================================================================= */}
-      {showAddSetModal && (
+      {isAdmin && showAddSetModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4 text-right">
             <div className="flex items-center justify-between border-b pb-3">
@@ -2102,7 +2148,7 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
       {/* ========================================================================= */}
       {/* MODAL: ADD / EDIT SINGLE INSTRUMENT */}
       {/* ========================================================================= */}
-      {showAddInstModal && activeSet && (
+      {isAdmin && showAddInstModal && activeSet && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 text-right">
             <div className="flex items-center justify-between border-b pb-3">
@@ -2381,14 +2427,18 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                     <SyncStatusBadge
                       item={previewTarget.type === 'set' ? previewTarget.set : previewTarget.instrument}
                       size="xs"
-                      onSyncNow={async () => {
-                        if (previewTarget.type === 'set' && previewTarget.set) {
-                          await FirestoreSyncService.syncSurgicalSet(previewTarget.set);
-                        } else if (previewTarget.instrument) {
-                          await FirestoreSyncService.syncSurgicalInstrument(previewTarget.instrument);
-                        }
-                        loadData();
-                      }}
+                      onSyncNow={
+                        isSupervisor
+                          ? undefined
+                          : async () => {
+                              if (previewTarget.type === 'set' && previewTarget.set) {
+                                await FirestoreSyncService.syncSurgicalSet(previewTarget.set);
+                              } else if (previewTarget.instrument) {
+                                await FirestoreSyncService.syncSurgicalInstrument(previewTarget.instrument);
+                              }
+                              loadData();
+                            }
+                      }
                     />
                   )}
                 </div>
@@ -2416,7 +2466,9 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                 <div className="text-center py-12 px-4 text-slate-300 space-y-2">
                   <Camera className="w-12 h-12 mx-auto text-slate-500 opacity-60" />
                   <p className="text-sm font-bold text-white">لا توجد صورة مسجلة حتى الآن</p>
-                  <p className="text-xs text-slate-400">يمكنك رفع صورة من جهازك بالضغط على الزر أدناه</p>
+                  {isAdmin && (
+                    <p className="text-xs text-slate-400">يمكنك رفع صورة من جهازك بالضغط على الزر أدناه</p>
+                  )}
                 </div>
               )}
             </div>

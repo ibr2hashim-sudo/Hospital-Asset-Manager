@@ -19,6 +19,7 @@ import { FirestoreSyncService } from '../services/firestoreSync';
 import { StorageService } from '../services/storage';
 import { SurgicalStorageService } from '../services/surgicalStorage';
 import { ExcelUtils } from '../utils/excelImportExport';
+import { isOperationsDepartment } from '../utils/permissions';
 import { User } from '../types';
 
 interface SyncSettingsModalProps {
@@ -35,6 +36,7 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
   const isAdmin = currentUser?.role === 'admin';
   const isSupervisor = currentUser?.role === 'supervisor';
   const supervisorDepartment = (currentUser?.assignedDepartment || '').trim();
+  const isOpsSupervisor = isSupervisor && isOperationsDepartment(supervisorDepartment);
 
   // Cloud sync states
   const [isPushingCloud, setIsPushingCloud] = useState(false);
@@ -207,7 +209,9 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
     });
     setStatusMsg({
       text: isSupervisor
-        ? `جاري فحص وتنزيل صور أجهزة قسم (${supervisorDepartment}) فقط لهذا الجهاز...`
+        ? isOpsSupervisor
+          ? `جاري فحص وتنزيل صور أجهزة قسم (${supervisorDepartment}) والأدوات الجراحية لهذا الجهاز...`
+          : `جاري فحص وتنزيل صور أجهزة قسم (${supervisorDepartment}) فقط لهذا الجهاز...`
         : 'جاري الاتصال بالسحابة وفحص ومقارنة صور الأجهزة مع ذاكرة هذا الجهاز...',
       type: 'info',
     });
@@ -598,7 +602,9 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
                 </h4>
                 <p className="text-[11px] text-slate-500">
                   {isSupervisor
-                    ? 'جلب بيانات وصور أجهزة قسمك فقط بسرعة لتعمل معك في أي وقت'
+                    ? isOpsSupervisor
+                      ? 'جلب بيانات وصور أجهزة قسمك بالإضافة إلى السيتات والأدوات الجراحية لتعمل معك في أي وقت'
+                      : 'جلب بيانات وصور أجهزة قسمك فقط بسرعة لتعمل معك في أي وقت'
                     : 'فصل رفع وتحديث البيانات النصية عن الصور لتسريع الأداء وتوفير الإنترنت'}
                 </p>
               </div>
@@ -721,7 +727,16 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
           <div className="text-[11px] text-slate-500 bg-white/80 p-2.5 rounded-xl border border-slate-200/80 leading-relaxed">
             {isSupervisor ? (
               <>
-                💡 <strong>لمشرف القسم:</strong> يمكنك جلب أحدث بيانات وبلاغات قسم (<strong>{supervisorDepartment || 'غير محدد'}</strong>) وتحميل صور أجهزته فقط لتعمل معك فوراً وبدون إنترنت.
+                💡 <strong>لمشرف القسم:</strong>{' '}
+                {isOpsSupervisor ? (
+                  <>
+                    يمكنك جلب أحدث بيانات وبلاغات قسم (<strong>{supervisorDepartment || 'غير محدد'}</strong>) مع السيتات والأدوات الجراحية وتحميل صورها لتعمل معك فوراً وبدون إنترنت.
+                  </>
+                ) : (
+                  <>
+                    يمكنك جلب أحدث بيانات وبلاغات قسم (<strong>{supervisorDepartment || 'غير محدد'}</strong>) وتحميل صور أجهزته فقط لتعمل معك فوراً وبدون إنترنت.
+                  </>
+                )}
               </>
             ) : (
               <>

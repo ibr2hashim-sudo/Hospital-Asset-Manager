@@ -8,6 +8,7 @@ import { Asset, MaintenanceTicket, PeriodicMaintenanceRecord, SystemSettings, Us
 import { StorageService } from './services/storage';
 import { FirestoreSyncService } from './services/firestoreSync';
 import { SystemSettingsService } from './services/systemSettings';
+import { canAccessSurgicalSets } from './utils/permissions';
 import { Navbar } from './components/Navbar';
 import { LoginView } from './components/LoginView';
 import { DashboardView } from './components/DashboardView';
@@ -176,6 +177,19 @@ export default function App() {
     };
   }, [reloadData]);
 
+  // Redirect unauthorized views back to dashboard
+  useEffect(() => {
+    if (!currentUser) return;
+    if (activeView === 'surgical' && !canAccessSurgicalSets(currentUser)) {
+      window.history.replaceState(
+        { appManaged: true, view: 'dashboard', modal: null, sub: null },
+        '',
+        '#dashboard'
+      );
+      setActiveView('dashboard');
+    }
+  }, [currentUser, activeView]);
+
   // Navigate directly to create ticket for an asset
   const handleCreateTicketForAsset = (asset: Asset) => {
     setTicketTargetAsset(asset);
@@ -330,8 +344,8 @@ export default function App() {
           />
         )}
 
-        {/* 6. SURGICAL SETS & INSTRUMENTS VIEW */}
-        {activeView === 'surgical' && (
+        {/* 6. SURGICAL SETS & INSTRUMENTS VIEW (Admin, Technician, Operations Supervisor only) */}
+        {activeView === 'surgical' && canAccessSurgicalSets(currentUser) && (
           <SurgicalSetsView
             currentUser={currentUser}
             onRefresh={reloadData}
