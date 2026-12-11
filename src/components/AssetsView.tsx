@@ -45,6 +45,8 @@ import { ExcelUtils } from '../utils/excelImportExport';
 import {
   createAccessoryRowId,
   extractAccessoryNames,
+  formatAccessoryInstallAgeLabel,
+  formatAccessoryServiceAge,
   normalizeAssetAccessories,
   sanitizeAccessoryItem,
 } from '../utils/accessories';
@@ -356,6 +358,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
             (acc) =>
               acc.name.toLowerCase().includes(q) ||
               (acc.serialNumber && acc.serialNumber.toLowerCase().includes(q)) ||
+              (acc.installedDate && acc.installedDate.toLowerCase().includes(q)) ||
               (acc.notes && acc.notes.toLowerCase().includes(q))
           )
         ) {
@@ -722,21 +725,29 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
           if (cardAccessories.length === 0) return null;
           return (
             <div className="flex flex-wrap gap-1 pt-1">
-              {cardAccessories.map((acc, i) => (
-                <span
-                  key={acc.id || `${acc.name}-${i}`}
-                  title={acc.notes || undefined}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-medium border border-slate-200/70"
-                >
-                  <span>{acc.name}</span>
-                  {(acc.quantity ?? 1) > 1 && (
-                    <span className="font-bold text-blue-700">×{acc.quantity}</span>
-                  )}
-                  {acc.serialNumber && (
-                    <span className="font-mono text-[9px] text-slate-500">({acc.serialNumber})</span>
-                  )}
-                </span>
-              ))}
+              {cardAccessories.map((acc, i) => {
+                const installAgeLabel = formatAccessoryInstallAgeLabel(acc.installedDate);
+                return (
+                  <span
+                    key={acc.id || `${acc.name}-${i}`}
+                    title={acc.notes || undefined}
+                    className="inline-flex flex-wrap items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-medium border border-slate-200/70"
+                  >
+                    <span>{acc.name}</span>
+                    {(acc.quantity ?? 1) > 1 && (
+                      <span className="font-bold text-blue-700">×{acc.quantity}</span>
+                    )}
+                    {acc.serialNumber && (
+                      <span className="font-mono text-[9px] text-slate-500">({acc.serialNumber})</span>
+                    )}
+                    {installAgeLabel && (
+                      <span className="text-[9px] font-bold text-emerald-700">
+                        [{installAgeLabel}]
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
             </div>
           );
         })()}
@@ -2461,103 +2472,128 @@ const AddEditAssetModal: React.FC<AddEditAssetModalProps> = ({
               </button>
             </div>
 
-            {/* Per-accessory structured fields (الكمية + الرقم التسلسلي + ملاحظة) */}
+            {/* Per-accessory structured fields (الكمية + الرقم التسلسلي + تاريخ التركيب + ملاحظة) */}
             {accessoryDetails.length > 0 && (
               <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
                 <p className="text-[11px] text-slate-500">
-                  يمكنك تحديد الكمية أو إضافة الرقم التسلسلي والملاحظات لكل تابع (اختياري):
+                  يمكنك تحديد الكمية أو إضافة الرقم التسلسلي وتاريخ التركيب والملاحظات لكل تابع (اختياري):
                 </p>
-                <div className="space-y-2 max-h-64 overflow-y-auto pr-0.5">
-                  {accessoryDetails.map((accItem, idx) => (
-                    <div
-                      key={accItem.id || idx}
-                      className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded-xl border border-slate-200/80 shadow-2xs"
-                    >
-                      <div className="col-span-12 sm:col-span-4">
-                        <input
-                          type="text"
-                          value={accItem.name}
-                          onChange={(e) =>
-                            handleUpdateAccessoryRow(idx, { name: e.target.value })
-                          }
-                          placeholder="اسم التابع"
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-800 focus:border-blue-500 focus:outline-none"
-                        />
-                      </div>
+                <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
+                  {accessoryDetails.map((accItem, idx) => {
+                    const liveAge = formatAccessoryServiceAge(accItem.installedDate);
+                    return (
+                      <div
+                        key={accItem.id || idx}
+                        className="bg-white p-2.5 rounded-xl border border-slate-200/80 shadow-2xs space-y-2"
+                      >
+                        <div className="grid grid-cols-12 gap-2 items-center">
+                          <div className="col-span-9 sm:col-span-5">
+                            <input
+                              type="text"
+                              value={accItem.name}
+                              onChange={(e) =>
+                                handleUpdateAccessoryRow(idx, { name: e.target.value })
+                              }
+                              placeholder="اسم التابع"
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-800 focus:border-blue-500 focus:outline-none"
+                            />
+                          </div>
 
-                      <div className="col-span-4 sm:col-span-2">
-                        <div className="flex items-center gap-1">
-                          <span className="text-[10px] text-slate-400 shrink-0">كمية:</span>
-                          <input
-                            type="number"
-                            min={1}
-                            value={accItem.quantity === 0 ? '' : (accItem.quantity ?? 1)}
-                            onChange={(e) => {
-                              const raw = e.target.value;
-                              if (raw === '') {
-                                handleUpdateAccessoryRow(idx, { quantity: 0 });
-                                return;
+                          <div className="col-span-3 sm:col-span-1 sm:order-last flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleDuplicateAccessoryRow(idx)}
+                              title="إضافة نسخة أخرى بنفس الاسم (مثلاً برقم تسلسلي أو تاريخ تركيب مختلف)"
+                              className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 transition-colors cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveAccessoryRow(idx)}
+                              title="حذف التابع"
+                              className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 transition-colors cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="col-span-5 sm:col-span-2">
+                            <div className="flex items-center gap-1">
+                              <span className="text-[10px] text-slate-400 shrink-0">كمية:</span>
+                              <input
+                                type="number"
+                                min={1}
+                                value={accItem.quantity === 0 ? '' : (accItem.quantity ?? 1)}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  if (raw === '') {
+                                    handleUpdateAccessoryRow(idx, { quantity: 0 });
+                                    return;
+                                  }
+                                  const parsed = parseInt(raw, 10);
+                                  if (!Number.isNaN(parsed)) {
+                                    handleUpdateAccessoryRow(idx, { quantity: Math.max(1, parsed) });
+                                  }
+                                }}
+                                onBlur={() => {
+                                  if (!accItem.quantity || accItem.quantity < 1) {
+                                    handleUpdateAccessoryRow(idx, { quantity: 1 });
+                                  }
+                                }}
+                                className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-center font-mono focus:border-blue-500 focus:outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="col-span-7 sm:col-span-4">
+                            <input
+                              type="text"
+                              value={accItem.serialNumber || ''}
+                              onChange={(e) =>
+                                handleUpdateAccessoryRow(idx, { serialNumber: e.target.value })
                               }
-                              const parsed = parseInt(raw, 10);
-                              if (!Number.isNaN(parsed)) {
-                                handleUpdateAccessoryRow(idx, { quantity: Math.max(1, parsed) });
+                              placeholder="S.N (اختياري)"
+                              dir="ltr"
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-mono text-left focus:border-blue-500 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-12 gap-2 items-center">
+                          <div className="col-span-12 sm:col-span-7 flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] text-slate-500 shrink-0">تاريخ التركيب:</span>
+                            <input
+                              type="date"
+                              value={accItem.installedDate || ''}
+                              onChange={(e) =>
+                                handleUpdateAccessoryRow(idx, { installedDate: e.target.value })
                               }
-                            }}
-                            onBlur={() => {
-                              if (!accItem.quantity || accItem.quantity < 1) {
-                                handleUpdateAccessoryRow(idx, { quantity: 1 });
+                              title="تاريخ تركيب أو دخول التابع للخدمة (اختياري)"
+                              className="flex-1 min-w-[130px] px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-mono text-slate-700 focus:border-blue-500 focus:outline-none"
+                            />
+                            {liveAge && (
+                              <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold shrink-0">
+                                {liveAge}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="col-span-12 sm:col-span-5">
+                            <input
+                              type="text"
+                              value={accItem.notes || ''}
+                              onChange={(e) =>
+                                handleUpdateAccessoryRow(idx, { notes: e.target.value })
                               }
-                            }}
-                            className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-center font-mono focus:border-blue-500 focus:outline-none"
-                          />
+                              placeholder="ملاحظة (اختياري)"
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs focus:border-blue-500 focus:outline-none"
+                            />
+                          </div>
                         </div>
                       </div>
-
-                      <div className="col-span-8 sm:col-span-3">
-                        <input
-                          type="text"
-                          value={accItem.serialNumber || ''}
-                          onChange={(e) =>
-                            handleUpdateAccessoryRow(idx, { serialNumber: e.target.value })
-                          }
-                          placeholder="S.N (اختياري)"
-                          dir="ltr"
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-mono text-left focus:border-blue-500 focus:outline-none"
-                        />
-                      </div>
-
-                      <div className="col-span-9 sm:col-span-2">
-                        <input
-                          type="text"
-                          value={accItem.notes || ''}
-                          onChange={(e) =>
-                            handleUpdateAccessoryRow(idx, { notes: e.target.value })
-                          }
-                          placeholder="ملاحظة (اختياري)"
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs focus:border-blue-500 focus:outline-none"
-                        />
-                      </div>
-
-                      <div className="col-span-3 sm:col-span-1 flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleDuplicateAccessoryRow(idx)}
-                          title="إضافة نسخة أخرى بنفس الاسم (مثلاً برقم تسلسلي مختلف)"
-                          className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 transition-colors cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveAccessoryRow(idx)}
-                          title="حذف التابع"
-                          className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 transition-colors cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -3011,37 +3047,52 @@ const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
             }
             return (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {detailAccessories.map((acc, i) => (
-                  <div
-                    key={acc.id || `${acc.name}-${i}`}
-                    className="p-2.5 rounded-xl bg-white border border-blue-100 shadow-2xs flex flex-col gap-1"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-blue-900">{acc.name}</span>
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-black font-mono ${
-                          (acc.quantity ?? 1) > 1
-                            ? 'bg-blue-100 text-blue-800'
-                            : 'bg-slate-100 text-slate-700'
-                        }`}
-                      >
-                        الكمية: {acc.quantity ?? 1}
-                      </span>
-                    </div>
-                    {(acc.serialNumber || acc.notes) && (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
-                        {acc.serialNumber && (
-                          <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">
-                            S.N: {acc.serialNumber}
-                          </span>
-                        )}
-                        {acc.notes && (
-                          <span className="text-slate-600">ملاحظة: {acc.notes}</span>
-                        )}
+                {detailAccessories.map((acc, i) => {
+                  const installAge = formatAccessoryServiceAge(acc.installedDate);
+                  return (
+                    <div
+                      key={acc.id || `${acc.name}-${i}`}
+                      className="p-2.5 rounded-xl bg-white border border-blue-100 shadow-2xs flex flex-col gap-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-blue-900">{acc.name}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-black font-mono ${
+                            (acc.quantity ?? 1) > 1
+                              ? 'bg-blue-100 text-blue-800'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          الكمية: {acc.quantity ?? 1}
+                        </span>
                       </div>
-                    )}
-                  </div>
-                ))}
+                      {(acc.serialNumber || acc.installedDate || acc.notes) && (
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-600">
+                          {acc.serialNumber && (
+                            <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">
+                              S.N: {acc.serialNumber}
+                            </span>
+                          )}
+                          {acc.installedDate && (
+                            <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200/80 px-2 py-0.5 rounded-md font-medium">
+                              <span>تاريخ التركيب:</span>
+                              <span className="font-mono">{acc.installedDate}</span>
+                              {installAge && (
+                                <>
+                                  <span className="text-emerald-600">/</span>
+                                  <span className="font-bold">{installAge}</span>
+                                </>
+                              )}
+                            </span>
+                          )}
+                          {acc.notes && (
+                            <span className="text-slate-600">ملاحظة: {acc.notes}</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             );
           })()}

@@ -20,6 +20,7 @@ export interface AssetAccessory {
   name: string;
   quantity?: number;
   serialNumber?: string;
+  installedDate?: string;
   notes?: string;
 }
 
@@ -36,7 +37,7 @@ export interface Asset {
   serialNumber: string;        // 9. الرقم التسلسلي
   manufacturer: string;        // 10. اسم الشركة المصنعة
   accessories: string[];       // 11. التوابع (ECG Cable / SPO2 / bp Cuff / Bottle / 2 Bottle / etc)
-  accessoryDetails?: AssetAccessory[]; // تفاصيل التوابع (الكمية، الرقم التسلسلي، الملاحظات)
+  accessoryDetails?: AssetAccessory[]; // تفاصيل التوابع (الكمية، الرقم التسلسلي، تاريخ التركيب، الملاحظات)
   status: DeviceStatus;        // 12. حالة الجهاز (شغال / عاطل / تالف)
   custodian: string;           // 13. مستلم العهدة
   notes: string;               // 14. ملاحظات
@@ -198,6 +199,7 @@ export interface AuditItemAccessory {
   checked: boolean;
   quantity?: number;
   serialNumber?: string;
+  installedDate?: string;
   notes?: string;
 }
 

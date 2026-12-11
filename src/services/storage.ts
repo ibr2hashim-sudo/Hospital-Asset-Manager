@@ -1262,6 +1262,7 @@ export class StorageService {
           checked: false,
           quantity: acc.quantity ?? 1,
           ...(acc.serialNumber ? { serialNumber: acc.serialNumber } : {}),
+          ...(acc.installedDate ? { installedDate: acc.installedDate } : {}),
           ...(acc.notes ? { notes: acc.notes } : {}),
         })),
         imageUrl: asset.imageUrl,
@@ -1686,6 +1687,7 @@ export class StorageService {
             checked: false,
             quantity: acc.quantity ?? 1,
             ...(acc.serialNumber ? { serialNumber: acc.serialNumber } : {}),
+            ...(acc.installedDate ? { installedDate: acc.installedDate } : {}),
             ...(acc.notes ? { notes: acc.notes } : {}),
           })),
         };
@@ -2161,6 +2163,7 @@ export class StorageService {
                 name: acc.name,
                 quantity: acc.quantity ?? 1,
                 serialNumber: acc.serialNumber,
+                installedDate: acc.installedDate,
                 notes: acc.notes,
               })
             ),

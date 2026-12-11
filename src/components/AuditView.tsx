@@ -53,7 +53,7 @@ import {
   SurgicalInstrument,
 } from '../types';
 import { StorageService } from '../services/storage';
-import { formatAccessoryLabel } from '../utils/accessories';
+import { formatAccessoryInstallAgeLabel, formatAccessoryLabel } from '../utils/accessories';
 import { SystemSettingsService } from '../services/systemSettings';
 import { BarcodeCameraScanner } from './BarcodeCameraScanner';
 import { PDFReportGenerator } from '../utils/pdfExport';
@@ -2676,10 +2676,15 @@ export const AuditView: React.FC<AuditViewProps> = ({
                               </span>
                             )}
                           </div>
-                          {(acc.serialNumber || acc.notes) && (
+                          {(acc.serialNumber || acc.installedDate || acc.notes) && (
                             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-normal text-slate-600">
                               {acc.serialNumber && (
                                 <span className="font-mono text-slate-700">S.N: {acc.serialNumber}</span>
+                              )}
+                              {acc.installedDate && (
+                                <span className="text-emerald-700 font-medium">
+                                  [{formatAccessoryInstallAgeLabel(acc.installedDate)}]
+                                </span>
                               )}
                               {acc.notes && <span>ملاحظة: {acc.notes}</span>}
                             </div>
