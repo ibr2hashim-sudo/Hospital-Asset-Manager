@@ -1521,6 +1521,130 @@ export class FirestoreSyncService {
   }
 
   /**
+   * Pulls ONLY a specific department's assets and maintenance tickets (plus essential users & settings)
+   * for a Department Supervisor so they don't download other departments' data.
+   */
+  static async pullDepartmentCloudDataToLocal(
+    department: string
+  ): Promise<{ success: boolean; message: string }> {
+    const dept = (department || '').trim();
+    if (!dept) {
+      return {
+        success: false,
+        message: 'لم يتم تحديد قسم مخصص لحسابك. يرجى مراجعة مسؤول النظام.',
+      };
+    }
+
+    try {
+      const pullNow = new Date().toISOString();
+      let deptAssetsCount = 0;
+      let deptTicketsCount = 0;
+
+      // 1. Sync users & system branding/categories first
+      const usersSyncRes = await this.syncUsersFromCloud();
+      if (!usersSyncRes.success) {
+        throw new Error(usersSyncRes.message);
+      }
+
+      // 2. Pull ONLY assets belonging to this supervisor's department
+      const assetsStr = localStorage.getItem('asset_mgmt_assets');
+      const localAssets: Asset[] = assetsStr ? JSON.parse(assetsStr) : [];
+      const localByKey = new Map<string, Asset>();
+      localAssets.forEach((a) => {
+        if (a.id) localByKey.set(a.id, a);
+        if (a.customId) localByKey.set(`cid:${a.customId.trim().toLowerCase()}`, a);
+      });
+
+      const deptAssetsSnap = await withTimeout(
+        getDocs(query(collection(db, 'assets'), where('mainDepartment', '==', dept))),
+        20000,
+        'انتهت مهلة جلب أجهزة القسم من السحابة.'
+      );
+
+      const remoteDeptAssets: Asset[] = [];
+      deptAssetsSnap.forEach((d) => {
+        const remote = d.data() as Asset;
+        if (!remote.syncedAt) remote.syncedAt = remote.updatedAt || pullNow;
+        const existingLocal =
+          localByKey.get(remote.id) ||
+          (remote.customId ? localByKey.get(`cid:${remote.customId.trim().toLowerCase()}`) : undefined);
+        if (existingLocal) {
+          if (!remote.imageUrl && existingLocal.imageUrl) {
+            remote.imageUrl = existingLocal.imageUrl;
+          }
+          if (existingLocal.hasCloudImage) {
+            remote.hasCloudImage = true;
+          }
+        }
+        remoteDeptAssets.push(remote);
+      });
+      deptAssetsCount = remoteDeptAssets.length;
+
+      // Keep assets from other departments intact locally, replace this department's assets with authoritative cloud list
+      const remoteAssetIds = new Set(remoteDeptAssets.map((a) => a.id));
+      const otherAssets = localAssets.filter(
+        (a) => (a.mainDepartment || '').trim() !== dept && !remoteAssetIds.has(a.id)
+      );
+      localStorage.setItem('asset_mgmt_assets', JSON.stringify([...remoteDeptAssets, ...otherAssets]));
+
+      // 3. Pull ONLY maintenance tickets belonging to this supervisor's department
+      const ticketsStr = localStorage.getItem('asset_mgmt_tickets');
+      const localTickets: MaintenanceTicket[] = ticketsStr ? JSON.parse(ticketsStr) : [];
+      const deptTicketsSnap = await withTimeout(
+        getDocs(query(collection(db, 'tickets'), where('mainDepartment', '==', dept))),
+        20000,
+        'انتهت مهلة جلب بلاغات الصيانة للقسم من السحابة.'
+      );
+
+      const remoteDeptTickets: MaintenanceTicket[] = [];
+      deptTicketsSnap.forEach((d) => {
+        const remote = d.data() as MaintenanceTicket;
+        if (!remote.syncedAt) remote.syncedAt = remote.updatedAt || pullNow;
+        remoteDeptTickets.push(remote);
+      });
+      deptTicketsCount = remoteDeptTickets.length;
+
+      const remoteTicketIds = new Set(remoteDeptTickets.map((t) => t.id));
+      const otherTickets = localTickets.filter(
+        (t) => (t.mainDepartment || '').trim() !== dept && !remoteTicketIds.has(t.id)
+      );
+      localStorage.setItem('asset_mgmt_tickets', JSON.stringify([...remoteDeptTickets, ...otherTickets]));
+
+      // 4. Sync categories & system branding
+      const catSnap = await getDoc(doc(db, 'settings', 'categories'));
+      if (catSnap.exists()) {
+        const catData = catSnap.data();
+        if (catData?.list) {
+          localStorage.setItem('asset_mgmt_periodic_categories', JSON.stringify(catData.list));
+        }
+      }
+      await this.syncSystemSettingsFromCloud();
+
+      localStorage.setItem(LOCAL_SYNC_STORAGE.LAST_PROCESSED_TS, String(Date.now()));
+      localStorage.setItem(LOCAL_SYNC_STORAGE.INITIALIZED_FLAG, 'true');
+
+      if (this.onDataChangedCallback) {
+        this.onDataChangedCallback();
+      }
+
+      this.backendUnavailable = false;
+      this.quotaExceeded = false;
+      this.notifyStatusChange();
+
+      return {
+        success: true,
+        message: `تم جلب وتحديث بيانات قسم (${dept}) بنجاح: (${deptAssetsCount} جهاز و${deptTicketsCount} بلاغ صيانة).`,
+      };
+    } catch (err: any) {
+      this.handleSyncError('pullDepartmentCloudDataToLocal', err);
+      return {
+        success: false,
+        message: `فشل جلب بيانات قسم (${dept}): ${err?.message || 'خطأ غير متوقع'}`,
+      };
+    }
+  }
+
+  /**
    * Upload ONLY modified or newly added local images from IndexedDB to the private Firestore cloud.
    * Supports cancellation via abortSignal and cleans up legacy duplicate keys before uploading.
    */
@@ -2049,6 +2173,299 @@ export class FirestoreSyncService {
           downloaded > 0
             ? `تم حفظ (${downloaded} صورة) قبل توقف الاتصال: ${err?.message || 'خطأ غير متوقع'}`
             : `فشل تنزيل الصور من السحابة: ${err?.message || 'خطأ غير متوقع'}`,
+        count: downloaded,
+      };
+    }
+  }
+
+  /**
+   * Downloads ONLY the cloud images belonging to assets in the supervisor's assigned department
+   * in batches of 5 with smart skip for already-cached local images and full cancellation support.
+   */
+  static async downloadDepartmentImagesFromCloud(
+    department: string,
+    onProgress?: (
+      current: number,
+      total: number,
+      currentKey: string,
+      stats?: { downloaded: number; skipped: number }
+    ) => void,
+    abortSignal?: AbortSignal
+  ): Promise<{ success: boolean; message: string; count: number; cancelled?: boolean }> {
+    const dept = (department || '').trim();
+    if (!dept) {
+      return {
+        success: false,
+        message: 'لم يتم تحديد قسم مخصص لحسابك. يرجى مراجعة مسؤول النظام.',
+        count: 0,
+      };
+    }
+
+    let downloaded = 0;
+    let skipped = 0;
+    const syncedMeta: Record<string, number> = (() => {
+      try {
+        return JSON.parse(localStorage.getItem('asset_synced_images_timestamps') || '{}');
+      } catch {
+        return {};
+      }
+    })();
+
+    const persistProgressAndFlags = () => {
+      try {
+        localStorage.setItem('asset_synced_images_timestamps', JSON.stringify(syncedMeta));
+      } catch {}
+
+      try {
+        const assetsStr = localStorage.getItem('asset_mgmt_assets');
+        if (assetsStr) {
+          const assets: Asset[] = JSON.parse(assetsStr);
+          let modified = false;
+          assets.forEach((a) => {
+            if ((a.mainDepartment || '').trim() !== dept) return;
+            const k = a.customId?.trim().toLowerCase();
+            if (k && syncedMeta[k]) {
+              if (!a.hasCloudImage || !a.imageUrl) {
+                a.hasCloudImage = true;
+                if (!a.imageUrl) a.imageUrl = `idb://${a.customId}`;
+                modified = true;
+              }
+            }
+          });
+          if (modified) {
+            localStorage.setItem('asset_mgmt_assets', JSON.stringify(assets));
+          }
+        }
+      } catch (e) {
+        console.warn('Could not update department assets image flags:', e);
+      }
+
+      if (downloaded > 0 && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('asset-all-images-downloaded', { detail: { count: downloaded } })
+        );
+      }
+    };
+
+    try {
+      if (abortSignal?.aborted) {
+        return {
+          success: true,
+          cancelled: true,
+          message: 'تم إلغاء تنزيل صور القسم قبل البدء.',
+          count: 0,
+        };
+      }
+
+      onProgress?.(0, 0, `جاري فحص أجهزة قسم (${dept}) والذاكرة المحلية...`, {
+        downloaded: 0,
+        skipped: 0,
+      });
+
+      // 1. Resolve department assets (prefer local cache, fallback to Firestore department query)
+      let allLocalAssets: Asset[] = [];
+      try {
+        allLocalAssets = JSON.parse(localStorage.getItem('asset_mgmt_assets') || '[]');
+      } catch {
+        allLocalAssets = [];
+      }
+
+      let deptAssets = allLocalAssets.filter(
+        (a) => (a.mainDepartment || '').trim() === dept && a.customId?.trim()
+      );
+
+      if (deptAssets.length === 0) {
+        const deptSnap = await raceWithAbortAndTimeout(
+          getDocs(query(collection(db, 'assets'), where('mainDepartment', '==', dept))),
+          20000,
+          `انتهت مهلة جلب قائمة أجهزة قسم (${dept}) من السحابة.`,
+          abortSignal
+        );
+        const fetchedDeptAssets: Asset[] = [];
+        deptSnap.forEach((d) => fetchedDeptAssets.push(d.data() as Asset));
+        if (fetchedDeptAssets.length > 0) {
+          deptAssets = fetchedDeptAssets.filter((a) => a.customId?.trim());
+          localStorage.setItem(
+            'asset_mgmt_assets',
+            JSON.stringify([...fetchedDeptAssets, ...allLocalAssets])
+          );
+        }
+      }
+
+      if (deptAssets.length === 0) {
+        return {
+          success: true,
+          message: `لا توجد أجهزة مسجلة لقسم (${dept}) حالياً.`,
+          count: 0,
+        };
+      }
+
+      // Deduplicate by customId (skipping assets whose imageUrl is strictly an external http link without cloud flag)
+      const uniqueTargetsMap = new Map<string, Asset>();
+      deptAssets.forEach((a) => {
+        const cid = a.customId?.trim();
+        if (!cid) return;
+        const isExternalOnly =
+          !!a.imageUrl && a.imageUrl.startsWith('http') && !a.hasCloudImage;
+        if (isExternalOnly) return;
+        const docKey = toImageDocId(cid);
+        if (!uniqueTargetsMap.has(docKey)) {
+          uniqueTargetsMap.set(docKey, a);
+        }
+      });
+
+      const targets = Array.from(uniqueTargetsMap.entries());
+      if (targets.length === 0) {
+        return {
+          success: true,
+          message: `لا توجد صور سحابية مطلوبة لأجهزة قسم (${dept}).`,
+          count: 0,
+        };
+      }
+
+      // 2. Load local IndexedDB image metadata once
+      const localMetadata = await raceWithAbortAndTimeout(
+        getAllImageMetadataFromDB(),
+        15000,
+        'استغرقت قراءة الذاكرة المحلية للصور وقتاً طويلاً.',
+        abortSignal
+      );
+
+      const localImagesMap = new Map<string, { updatedAt: number; hasData: boolean }>();
+      localMetadata.forEach((r) => {
+        if (r.customId) {
+          const k = r.customId.trim().toLowerCase();
+          localImagesMap.set(k, { updatedAt: r.updatedAt || 0, hasData: true });
+          const stripped = k.replace(/[-_/\s]/g, '');
+          if (stripped && stripped !== k) {
+            localImagesMap.set(stripped, { updatedAt: r.updatedAt || 0, hasData: true });
+          }
+        }
+      });
+
+      const totalTargets = targets.length;
+      const BATCH_SIZE = 5;
+      let processedCount = 0;
+
+      onProgress?.(0, totalTargets, `جاري تنزيل صور قسم (${dept}) على دفعات...`, {
+        downloaded: 0,
+        skipped: 0,
+      });
+
+      for (let start = 0; start < totalTargets; start += BATCH_SIZE) {
+        if (abortSignal?.aborted) {
+          throw new DownloadAbortedError();
+        }
+
+        const batch = targets.slice(start, start + BATCH_SIZE);
+        const snaps = await raceWithAbortAndTimeout(
+          Promise.all(batch.map(([docId]) => getDoc(doc(db, 'asset_cloud_images', docId)))),
+          25000,
+          `انتهت مهلة الاتصال بالسحابة أثناء تنزيل صور قسم (${dept}).`,
+          abortSignal
+        );
+
+        for (let i = 0; i < batch.length; i++) {
+          if (abortSignal?.aborted) {
+            throw new DownloadAbortedError();
+          }
+
+          const [, asset] = batch[i];
+          const docSnap = snaps[i];
+          const customId = asset.customId.trim();
+          const cleanK = customId.toLowerCase();
+          const strippedK = cleanK.replace(/[-_/\s]/g, '');
+          processedCount++;
+
+          if (!docSnap.exists()) {
+            onProgress?.(processedCount, totalTargets, customId, { downloaded, skipped });
+            continue;
+          }
+
+          const data = docSnap.data();
+          const resolvedId = (data.customId || customId).trim();
+          const dataUrl = data.dataUrl;
+          const cloudUpdatedAt = typeof data.updatedAt === 'number' ? data.updatedAt : 0;
+
+          const localEntry =
+            localImagesMap.get(cleanK) || localImagesMap.get(strippedK);
+          const alreadyExistsLocally = !!(
+            localEntry?.hasData &&
+            (!cloudUpdatedAt || !localEntry.updatedAt || localEntry.updatedAt >= cloudUpdatedAt)
+          );
+
+          if (alreadyExistsLocally) {
+            skipped++;
+            syncedMeta[cleanK] = localEntry?.updatedAt || Date.now();
+            onProgress?.(processedCount, totalTargets, resolvedId, { downloaded, skipped });
+          } else {
+            onProgress?.(processedCount, totalTargets, resolvedId, { downloaded, skipped });
+            if (resolvedId && dataUrl) {
+              await raceWithAbortAndTimeout(
+                saveImageToDB(resolvedId, dataUrl),
+                10000,
+                'انتهت مهلة حفظ الصورة في الذاكرة المحلية.',
+                abortSignal
+              );
+              syncedMeta[cleanK] = cloudUpdatedAt || Date.now();
+              localImagesMap.set(cleanK, { updatedAt: syncedMeta[cleanK], hasData: true });
+              downloaded++;
+            }
+          }
+        }
+
+        try {
+          localStorage.setItem('asset_synced_images_timestamps', JSON.stringify(syncedMeta));
+        } catch {}
+      }
+
+      persistProgressAndFlags();
+
+      if (downloaded === 0 && skipped > 0) {
+        return {
+          success: true,
+          message: `كافة صور قسم (${dept}) المتوفرة (${skipped} صورة) محفوظة ومحدثة بالفعل على هذا الجهاز.`,
+          count: 0,
+        };
+      }
+
+      if (downloaded === 0 && skipped === 0) {
+        return {
+          success: true,
+          message: `لا توجد صور مرفوعة على السحابة لأجهزة قسم (${dept}) حتى الآن.`,
+          count: 0,
+        };
+      }
+
+      return {
+        success: true,
+        message: `تم تنزيل صور قسم (${dept}) بنجاح! (${downloaded} صورة جديدة أو معدلة، وتخطي ${skipped} صورة موجودة مسبقاً).`,
+        count: downloaded,
+      };
+    } catch (err: any) {
+      if (err instanceof DownloadAbortedError || err?.name === 'DownloadAbortedError') {
+        persistProgressAndFlags();
+        return {
+          success: true,
+          cancelled: true,
+          message:
+            downloaded > 0 || skipped > 0
+              ? `تم إلغاء التنزيل بأمان لقسم (${dept}). تم حفظ (${downloaded} صورة جديدة) وتخطي (${skipped} صورة موجودة).`
+              : `تم إلغاء تنزيل صور قسم (${dept}) فوراً.`,
+          count: downloaded,
+        };
+      }
+
+      if (downloaded > 0) {
+        persistProgressAndFlags();
+      }
+      this.handleSyncError('downloadDepartmentImagesFromCloud', err);
+      return {
+        success: false,
+        message:
+          downloaded > 0
+            ? `تم حفظ (${downloaded} صورة) من قسم (${dept}) قبل توقف الاتصال: ${err?.message || 'خطأ غير متوقع'}`
+            : `فشل تنزيل صور قسم (${dept}): ${err?.message || 'خطأ غير متوقع'}`,
         count: downloaded,
       };
     }

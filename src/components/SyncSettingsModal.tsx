@@ -33,6 +33,8 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
   onRefresh,
 }) => {
   const isAdmin = currentUser?.role === 'admin';
+  const isSupervisor = currentUser?.role === 'supervisor';
+  const supervisorDepartment = (currentUser?.assignedDepartment || '').trim();
 
   // Cloud sync states
   const [isPushingCloud, setIsPushingCloud] = useState(false);
@@ -102,12 +104,26 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
     }
   };
 
-  // 2. Pull all cloud DATA only from User's Firebase (Green Button)
+  // 2. Pull all cloud DATA only (or supervisor's assigned department only)
   const handlePullDataOnlyFromCloud = async () => {
+    if (isSupervisor && !supervisorDepartment) {
+      setStatusMsg({
+        text: 'لم يتم تحديد قسم مخصص لحسابك. يرجى مراجعة مسؤول النظام لتعيين القسم.',
+        type: 'error',
+      });
+      return;
+    }
     setIsPullingCloud(true);
-    setStatusMsg({ text: 'جاري تنزيل وتحديث كافة البيانات النصية بسرعة فائقة من سحابتك...', type: 'info' });
+    setStatusMsg({
+      text: isSupervisor
+        ? `جاري جلب وتحديث بيانات قسم (${supervisorDepartment}) فقط من السحابة...`
+        : 'جاري تنزيل وتحديث كافة البيانات النصية بسرعة فائقة من سحابتك...',
+      type: 'info',
+    });
     try {
-      const res = await FirestoreSyncService.pullAllCloudDataToLocal();
+      const res = isSupervisor
+        ? await FirestoreSyncService.pullDepartmentCloudDataToLocal(supervisorDepartment)
+        : await FirestoreSyncService.pullAllCloudDataToLocal();
       setStatusMsg({
         text: res.message,
         type: res.success ? 'success' : 'error',
@@ -170,18 +186,29 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
     }
   };
 
-  // 3b. Download all images from Cloud to Local IndexedDB with Smart Differential Check
+  // 3b. Download all images (or supervisor's department images only) from Cloud to Local IndexedDB
   const handleDownloadImagesOnly = async () => {
+    if (isSupervisor && !supervisorDepartment) {
+      setStatusMsg({
+        text: 'لم يتم تحديد قسم مخصص لحسابك. يرجى مراجعة مسؤول النظام لتعيين القسم.',
+        type: 'error',
+      });
+      return;
+    }
     setIsDownloadingImages(true);
     setDownloadProgress({
       current: 0,
       total: 0,
-      key: 'جاري الاتصال بالسحابة وفحص سجلات الصور...',
+      key: isSupervisor
+        ? `جاري فحص صور قسم (${supervisorDepartment}) في السحابة...`
+        : 'جاري الاتصال بالسحابة وفحص سجلات الصور...',
       downloaded: 0,
       skipped: 0,
     });
     setStatusMsg({
-      text: 'جاري الاتصال بالسحابة وفحص ومقارنة صور الأجهزة مع ذاكرة هذا الجهاز...',
+      text: isSupervisor
+        ? `جاري فحص وتنزيل صور أجهزة قسم (${supervisorDepartment}) فقط لهذا الجهاز...`
+        : 'جاري الاتصال بالسحابة وفحص ومقارنة صور الأجهزة مع ذاكرة هذا الجهاز...',
       type: 'info',
     });
 
@@ -189,18 +216,31 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
     downloadAbortControllerRef.current = abortController;
 
     try {
-      const res = await FirestoreSyncService.downloadAllImagesFromCloud(
-        (current, total, key, stats) => {
-          setDownloadProgress({
-            current,
-            total,
-            key,
-            downloaded: stats?.downloaded,
-            skipped: stats?.skipped,
-          });
-        },
-        abortController.signal
-      );
+      const progressCb = (
+        current: number,
+        total: number,
+        key: string,
+        stats?: { downloaded: number; skipped: number }
+      ) => {
+        setDownloadProgress({
+          current,
+          total,
+          key,
+          downloaded: stats?.downloaded,
+          skipped: stats?.skipped,
+        });
+      };
+
+      const res = isSupervisor
+        ? await FirestoreSyncService.downloadDepartmentImagesFromCloud(
+            supervisorDepartment,
+            progressCb,
+            abortController.signal
+          )
+        : await FirestoreSyncService.downloadAllImagesFromCloud(
+            progressCb,
+            abortController.signal
+          );
 
       setStatusMsg({
         text: res.message,
@@ -552,134 +592,190 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
               </div>
               <div>
                 <h4 className="font-bold text-slate-900 text-sm">
-                  المزامنة السحابية الذكية (Firebase Firestore)
+                  {isSupervisor
+                    ? `مزامنة قسم (${supervisorDepartment || 'غير محدد'}) من السحابة`
+                    : 'المزامنة السحابية الذكية (Firebase Firestore)'}
                 </h4>
                 <p className="text-[11px] text-slate-500">
-                  فصل رفع وتحديث البيانات النصية عن الصور لتسريع الأداء وتوفير الإنترنت
+                  {isSupervisor
+                    ? 'جلب بيانات وصور أجهزة قسمك فقط بسرعة لتعمل معك في أي وقت'
+                    : 'فصل رفع وتحديث البيانات النصية عن الصور لتسريع الأداء وتوفير الإنترنت'}
                 </p>
               </div>
             </div>
           </div>
 
+          {isSupervisor && !supervisorDepartment && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold">
+              لم يتم تعيين قسم مخصص لهذا الحساب بعد. يرجى مراجعة مسؤول النظام.
+            </div>
+          )}
+
           {/* Buttons Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-            {/* 1. Blue Button: رفع ومزامنة البيانات */}
-            <button
-              type="button"
-              onClick={handlePushDataOnlyToCloud}
-              disabled={isPushingCloud || isPullingCloud || isUploadingImages || isDownloadingImages || isCleaningImages}
-              className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold transition-all shadow-xs disabled:opacity-50 text-xs cursor-pointer active:scale-[0.98]"
-              title="رفع ومزامنة كافة السجلات النصية فقط بدون الصور"
-            >
-              <RefreshCw className={`w-4 h-4 ${isPushingCloud ? 'animate-spin' : ''}`} />
-              <span>{isPushingCloud ? 'جاري الرفع...' : 'رفع ومزامنة البيانات'}</span>
-            </button>
+            {/* 1. Blue Button: رفع ومزامنة البيانات (Admin & Technician only) */}
+            {!isSupervisor && (
+              <button
+                type="button"
+                onClick={handlePushDataOnlyToCloud}
+                disabled={isPushingCloud || isPullingCloud || isUploadingImages || isDownloadingImages || isCleaningImages}
+                className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold transition-all shadow-xs disabled:opacity-50 text-xs cursor-pointer active:scale-[0.98]"
+                title="رفع ومزامنة كافة السجلات النصية فقط بدون الصور"
+              >
+                <RefreshCw className={`w-4 h-4 ${isPushingCloud ? 'animate-spin' : ''}`} />
+                <span>{isPushingCloud ? 'جاري الرفع...' : 'رفع ومزامنة البيانات'}</span>
+              </button>
+            )}
 
             {/* 2. Green Button: جلب وتحديث البيانات */}
             <button
               type="button"
               onClick={handlePullDataOnlyFromCloud}
-              disabled={isPushingCloud || isPullingCloud || isUploadingImages || isDownloadingImages || isCleaningImages}
+              disabled={
+                isPushingCloud ||
+                isPullingCloud ||
+                isUploadingImages ||
+                isDownloadingImages ||
+                isCleaningImages ||
+                (isSupervisor && !supervisorDepartment)
+              }
               className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all shadow-xs disabled:opacity-50 text-xs cursor-pointer active:scale-[0.98]"
-              title="جلب وتحديث كافة السجلات النصية من السحابة بدون الصور بسرعة فائقة"
+              title={
+                isSupervisor
+                  ? `جلب وتحديث بيانات وأجهزة قسم (${supervisorDepartment}) فقط من السحابة`
+                  : 'جلب وتحديث كافة السجلات النصية من السحابة بدون الصور بسرعة فائقة'
+              }
             >
               <Download className={`w-4 h-4 ${isPullingCloud ? 'animate-spin' : ''}`} />
-              <span>{isPullingCloud ? 'جاري التنزيل...' : 'جلب وتحديث البيانات'}</span>
-            </button>
-
-            {/* 3. Orange Button: رفع الصور */}
-            <button
-              type="button"
-              onClick={handleUploadImagesOnly}
-              disabled={isPushingCloud || isPullingCloud || isUploadingImages || isDownloadingImages || isCleaningImages}
-              className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold transition-all shadow-xs disabled:opacity-50 text-xs cursor-pointer active:scale-[0.98]"
-              title="رفع كافة صور الأجهزة المحفوظة محلياً إلى السحابة"
-            >
-              <ImageIcon className={`w-4 h-4 ${isUploadingImages ? 'animate-pulse' : ''}`} />
               <span>
-                {isUploadingImages
-                  ? 'جاري رفع الصور...'
-                  : `رفع الصور للسحابة ${localImagesCount !== null ? `(${localImagesCount} محلياً)` : ''}`}
+                {isPullingCloud
+                  ? 'جاري التنزيل...'
+                  : isSupervisor
+                  ? `جلب البيانات لقسم (${supervisorDepartment || 'غير محدد'})`
+                  : 'جلب وتحديث البيانات'}
               </span>
             </button>
 
-            {/* 4. Teal Button: تحميل صور الأجهزة من السحابة لهذا الجهاز */}
+            {/* 3. Orange Button: رفع الصور (Admin & Technician only) */}
+            {!isSupervisor && (
+              <button
+                type="button"
+                onClick={handleUploadImagesOnly}
+                disabled={isPushingCloud || isPullingCloud || isUploadingImages || isDownloadingImages || isCleaningImages}
+                className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold transition-all shadow-xs disabled:opacity-50 text-xs cursor-pointer active:scale-[0.98]"
+                title="رفع كافة صور الأجهزة المحفوظة محلياً إلى السحابة"
+              >
+                <ImageIcon className={`w-4 h-4 ${isUploadingImages ? 'animate-pulse' : ''}`} />
+                <span>
+                  {isUploadingImages
+                    ? 'جاري رفع الصور...'
+                    : `رفع الصور للسحابة ${localImagesCount !== null ? `(${localImagesCount} محلياً)` : ''}`}
+                </span>
+              </button>
+            )}
+
+            {/* 4. Teal Button: تحميل صور الأجهزة من السحابة */}
             <button
               type="button"
               onClick={handleDownloadImagesOnly}
-              disabled={isPushingCloud || isPullingCloud || isUploadingImages || isDownloadingImages || isCleaningImages}
+              disabled={
+                isPushingCloud ||
+                isPullingCloud ||
+                isUploadingImages ||
+                isDownloadingImages ||
+                isCleaningImages ||
+                (isSupervisor && !supervisorDepartment)
+              }
               className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold transition-all shadow-xs disabled:opacity-50 text-xs cursor-pointer active:scale-[0.98]"
-              title="تنزيل وتثبيت كافة صور الأجهزة من السحابة إلى هذا الجهاز الجديد لتعمل فورياً وبدون إنترنت"
+              title={
+                isSupervisor
+                  ? `تنزيل صور أجهزة قسم (${supervisorDepartment}) فقط من السحابة`
+                  : 'تنزيل وتثبيت كافة صور الأجهزة من السحابة إلى هذا الجهاز الجديد لتعمل فورياً وبدون إنترنت'
+              }
             >
               <Download className={`w-4 h-4 ${isDownloadingImages ? 'animate-bounce' : ''}`} />
               <span>
                 {isDownloadingImages
                   ? 'جاري تنزيل الصور...'
+                  : isSupervisor
+                  ? `تحميل الصور لقسم (${supervisorDepartment || 'غير محدد'})`
                   : 'تحميل الصور من السحابة لهذا الجهاز'}
               </span>
             </button>
 
-            {/* 5. Amber Button: تنظيف الصور وحذف التكرار */}
-            <button
-              type="button"
-              onClick={handleCleanupImages}
-              disabled={isPushingCloud || isPullingCloud || isUploadingImages || isDownloadingImages || isCleaningImages}
-              className="sm:col-span-2 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold transition-all shadow-xs disabled:opacity-50 text-xs cursor-pointer active:scale-[0.98]"
-              title="تنظيف الذاكرة وحذف التكرارات وفلترة السيريال وحصر الصور على كود الجهاز (ID) فقط"
-            >
-              <Sparkles className={`w-4 h-4 text-amber-600 ${isCleaningImages ? 'animate-spin' : ''}`} />
-              <span>{isCleaningImages ? 'جاري التنظيف...' : 'تنظيف الصور وحذف التكرار'}</span>
-            </button>
+            {/* 5. Amber Button: تنظيف الصور وحذف التكرار (Admin & Technician only) */}
+            {!isSupervisor && (
+              <button
+                type="button"
+                onClick={handleCleanupImages}
+                disabled={isPushingCloud || isPullingCloud || isUploadingImages || isDownloadingImages || isCleaningImages}
+                className="sm:col-span-2 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold transition-all shadow-xs disabled:opacity-50 text-xs cursor-pointer active:scale-[0.98]"
+                title="تنظيف الذاكرة وحذف التكرارات وفلترة السيريال وحصر الصور على كود الجهاز (ID) فقط"
+              >
+                <Sparkles className={`w-4 h-4 text-amber-600 ${isCleaningImages ? 'animate-spin' : ''}`} />
+                <span>{isCleaningImages ? 'جاري التنظيف...' : 'تنظيف الصور وحذف التكرار'}</span>
+              </button>
+            )}
           </div>
 
           <div className="text-[11px] text-slate-500 bg-white/80 p-2.5 rounded-xl border border-slate-200/80 leading-relaxed">
-            💡 <strong>للأجهزة الجديدة:</strong> انقر على <em>تحميل الصور من السحابة لهذا الجهاز</em> لتنزيل كافة صور أجهزتك إلى المتصفح الحالي لتعمل فورياً وبدون إنترنت في الجداول والبطاقات. كما يتم جلب صورة أي جهاز تلقائياً عند فتح تفاصيله.
+            {isSupervisor ? (
+              <>
+                💡 <strong>لمشرف القسم:</strong> يمكنك جلب أحدث بيانات وبلاغات قسم (<strong>{supervisorDepartment || 'غير محدد'}</strong>) وتحميل صور أجهزته فقط لتعمل معك فوراً وبدون إنترنت.
+              </>
+            ) : (
+              <>
+                💡 <strong>للأجهزة الجديدة:</strong> انقر على <em>تحميل الصور من السحابة لهذا الجهاز</em> لتنزيل كافة صور أجهزتك إلى المتصفح الحالي لتعمل فورياً وبدون إنترنت في الجداول والبطاقات. كما يتم جلب صورة أي جهاز تلقائياً عند فتح تفاصيله.
+              </>
+            )}
           </div>
         </div>
 
-        {/* Section 2: Complete System Backup (Data + High-Res Images JSON) */}
-        <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/70 via-blue-50/40 to-slate-50 border border-indigo-100/80 space-y-3.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
-                <FileJson className="w-4 h-4" />
-              </div>
-              <div>
-                <h4 className="font-bold text-slate-900 text-sm">
-                  النسخة الاحتياطية الشاملة (البيانات + الصور)
-                </h4>
-                <p className="text-[11px] text-slate-500">
-                  تصدير حزمة كاملة بصيغة JSON تحتوي على جميع الأجهزة، الصيانة، والمستخدمين مع جميع الصور بدقة كاملة.
-                </p>
+        {/* Section 2: Complete System Backup (Data + High-Res Images JSON) - Hidden from supervisors */}
+        {!isSupervisor && (
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/70 via-blue-50/40 to-slate-50 border border-indigo-100/80 space-y-3.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+                  <FileJson className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-slate-900 text-sm">
+                    النسخة الاحتياطية الشاملة (البيانات + الصور)
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    تصدير حزمة كاملة بصيغة JSON تحتوي على جميع الأجهزة، الصيانة، والمستخدمين مع جميع الصور بدقة كاملة.
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={handleExportFullBackup}
-              disabled={isExportingBackup || isImportingBackup}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold transition-all shadow-xs disabled:opacity-50 text-xs cursor-pointer"
-            >
-              <Download className={`w-4 h-4 ${isExportingBackup ? 'animate-spin' : ''}`} />
-              <span>{isExportingBackup ? 'جاري التصدير...' : 'تصدير نسخة كاملة (JSON)'}</span>
-            </button>
-
-            <label className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 font-bold cursor-pointer transition-all shadow-xs text-xs">
-              <Upload className={`w-4 h-4 text-indigo-600 ${isImportingBackup ? 'animate-spin' : ''}`} />
-              <span>{isImportingBackup ? 'جاري الاستعادة...' : 'استعادة نسخة كاملة (JSON)'}</span>
-              <input
-                ref={fullBackupInputRef}
-                type="file"
-                accept=".json"
-                onChange={handleImportFullBackup}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleExportFullBackup}
                 disabled={isExportingBackup || isImportingBackup}
-                className="hidden"
-              />
-            </label>
+                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold transition-all shadow-xs disabled:opacity-50 text-xs cursor-pointer"
+              >
+                <Download className={`w-4 h-4 ${isExportingBackup ? 'animate-spin' : ''}`} />
+                <span>{isExportingBackup ? 'جاري التصدير...' : 'تصدير نسخة كاملة (JSON)'}</span>
+              </button>
+
+              <label className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 font-bold cursor-pointer transition-all shadow-xs text-xs">
+                <Upload className={`w-4 h-4 text-indigo-600 ${isImportingBackup ? 'animate-spin' : ''}`} />
+                <span>{isImportingBackup ? 'جاري الاستعادة...' : 'استعادة نسخة كاملة (JSON)'}</span>
+                <input
+                  ref={fullBackupInputRef}
+                  type="file"
+                  accept=".json"
+                  onChange={handleImportFullBackup}
+                  disabled={isExportingBackup || isImportingBackup}
+                  className="hidden"
+                />
+              </label>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Section 3: Excel Comprehensive File (Visible to Admin Only) */}
         {isAdmin && (
