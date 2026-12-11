@@ -53,6 +53,7 @@ import {
   SurgicalInstrument,
 } from '../types';
 import { StorageService } from '../services/storage';
+import { formatAccessoryLabel } from '../utils/accessories';
 import { SystemSettingsService } from '../services/systemSettings';
 import { BarcodeCameraScanner } from './BarcodeCameraScanner';
 import { PDFReportGenerator } from '../utils/pdfExport';
@@ -655,7 +656,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
       const diff = actQty - expQty;
 
       const accessoriesSummary = (item.accessories || [])
-        .map((a) => `${a.name}: ${a.checked ? 'موجود' : 'ناقص'}`)
+        .map((a) => `${formatAccessoryLabel(a)}: ${a.checked ? 'موجود' : 'ناقص'}`)
         .join(' | ') || 'لا توجد توابع';
 
       return [
@@ -2654,21 +2655,38 @@ export const AuditView: React.FC<AuditViewProps> = ({
                     <div
                       key={index}
                       onClick={() => handleToggleAccessory(index)}
-                      className={`flex items-center justify-between p-3 rounded-xl border transition-all cursor-pointer ${
+                      className={`flex items-center justify-between gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
                         acc.checked
                           ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950 font-bold'
                           : 'bg-slate-50 border-slate-200 text-slate-700'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-start gap-2.5 min-w-0">
                         {acc.checked ? (
-                          <CheckSquare className="w-4 h-4 text-emerald-600" />
+                          <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                         ) : (
-                          <Square className="w-4 h-4 text-slate-400" />
+                          <Square className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                         )}
-                        <span>{acc.name}</span>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{acc.name}</span>
+                            {(acc.quantity ?? 1) > 1 && (
+                              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-mono">
+                                كمية: {acc.quantity}
+                              </span>
+                            )}
+                          </div>
+                          {(acc.serialNumber || acc.notes) && (
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-normal text-slate-600">
+                              {acc.serialNumber && (
+                                <span className="font-mono text-slate-700">S.N: {acc.serialNumber}</span>
+                              )}
+                              {acc.notes && <span>ملاحظة: {acc.notes}</span>}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-md ${acc.checked ? 'bg-emerald-200 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}>
+                      <span className={`text-[10px] px-2 py-0.5 rounded-md shrink-0 ${acc.checked ? 'bg-emerald-200 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}>
                         {acc.checked ? 'موجود وسليم ✅' : 'ناقص / مفقود ❌'}
                       </span>
                     </div>
@@ -3185,7 +3203,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
 
                         const accessoriesText =
                           (item.accessories || [])
-                            .map((a) => `${a.name} (${a.checked ? 'موجود' : 'ناقص'})`)
+                            .map((a) => `${formatAccessoryLabel(a)} (${a.checked ? 'موجود' : 'ناقص'})`)
                             .join('، ') || 'لا توجد توابع';
 
                         return (

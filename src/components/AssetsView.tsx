@@ -32,9 +32,22 @@ import {
   Clock,
   ArrowUpDown,
 } from 'lucide-react';
-import { Asset, DeviceStatus, ImageImportReport, PeriodicMaintenanceRecord, User } from '../types';
+import {
+  Asset,
+  AssetAccessory,
+  DeviceStatus,
+  ImageImportReport,
+  PeriodicMaintenanceRecord,
+  User,
+} from '../types';
 import { StorageService, getImageFromDB, getAllImageMetadataFromDB } from '../services/storage';
 import { ExcelUtils } from '../utils/excelImportExport';
+import {
+  createAccessoryRowId,
+  extractAccessoryNames,
+  normalizeAssetAccessories,
+  sanitizeAccessoryItem,
+} from '../utils/accessories';
 import {
   AssetImage,
   getFromMemoryImageCache,
@@ -329,6 +342,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
 
       list = list.filter((a) => {
         // Direct text includes
+        const normalizedAccs = normalizeAssetAccessories(a);
         if (
           a.deviceName.toLowerCase().includes(q) ||
           a.customId.toLowerCase().includes(q) ||
@@ -337,7 +351,13 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
           a.manufacturer.toLowerCase().includes(q) ||
           a.custodian.toLowerCase().includes(q) ||
           a.mainDepartment.toLowerCase().includes(q) ||
-          a.subDepartment.toLowerCase().includes(q)
+          a.subDepartment.toLowerCase().includes(q) ||
+          normalizedAccs.some(
+            (acc) =>
+              acc.name.toLowerCase().includes(q) ||
+              (acc.serialNumber && acc.serialNumber.toLowerCase().includes(q)) ||
+              (acc.notes && acc.notes.toLowerCase().includes(q))
+          )
         ) {
           return true;
         }
@@ -696,19 +716,30 @@ export const AssetsView: React.FC<AssetsViewProps> = ({
           </div>
         </div>
 
-        {/* Accessories pills */}
-        {asset.accessories && asset.accessories.length > 0 && (
-          <div className="flex flex-wrap gap-1 pt-1">
-            {asset.accessories.map((acc, i) => (
-              <span
-                key={i}
-                className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-medium"
-              >
-                {acc}
-              </span>
-            ))}
-          </div>
-        )}
+        {/* Accessories badges */}
+        {(() => {
+          const cardAccessories = normalizeAssetAccessories(asset);
+          if (cardAccessories.length === 0) return null;
+          return (
+            <div className="flex flex-wrap gap-1 pt-1">
+              {cardAccessories.map((acc, i) => (
+                <span
+                  key={acc.id || `${acc.name}-${i}`}
+                  title={acc.notes || undefined}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-medium border border-slate-200/70"
+                >
+                  <span>{acc.name}</span>
+                  {(acc.quantity ?? 1) > 1 && (
+                    <span className="font-bold text-blue-700">×{acc.quantity}</span>
+                  )}
+                  {acc.serialNumber && (
+                    <span className="font-mono text-[9px] text-slate-500">({acc.serialNumber})</span>
+                  )}
+                </span>
+              ))}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Actions Footer */}
@@ -2048,7 +2079,12 @@ const AddEditAssetModal: React.FC<AddEditAssetModalProps> = ({
   const [model, setModel] = useState(asset?.model || '');
   const [serialNumber, setSerialNumber] = useState(asset?.serialNumber || '');
   const [manufacturer, setManufacturer] = useState(asset?.manufacturer || '');
-  const [accessories, setAccessories] = useState<string[]>(asset?.accessories || []);
+  const [accessoryDetails, setAccessoryDetails] = useState<AssetAccessory[]>(() =>
+    normalizeAssetAccessories(asset).map((item) => ({
+      ...item,
+      id: item.id || createAccessoryRowId(),
+    }))
+  );
   const [newAccInput, setNewAccInput] = useState('');
   const [status, setStatus] = useState<DeviceStatus>(asset?.status || 'شغال');
   const [custodian, setCustodian] = useState(asset?.custodian || '');
@@ -2076,19 +2112,54 @@ const AddEditAssetModal: React.FC<AddEditAssetModalProps> = ({
     }
   };
 
-  const toggleAccessory = (acc: string) => {
-    if (accessories.includes(acc)) {
-      setAccessories(accessories.filter((a) => a !== acc));
+  const toggleAccessory = (accName: string) => {
+    const targetLower = accName.trim().toLowerCase();
+    const exists = accessoryDetails.some((item) => item.name.trim().toLowerCase() === targetLower);
+    if (exists) {
+      setAccessoryDetails(accessoryDetails.filter((item) => item.name.trim().toLowerCase() !== targetLower));
     } else {
-      setAccessories([...accessories, acc]);
+      setAccessoryDetails([
+        ...accessoryDetails,
+        { id: createAccessoryRowId(), name: accName.trim(), quantity: 1 },
+      ]);
     }
   };
 
   const handleAddCustomAccessory = () => {
-    if (newAccInput.trim() && !accessories.includes(newAccInput.trim())) {
-      setAccessories([...accessories, newAccInput.trim()]);
-      setNewAccInput('');
-    }
+    const trimmed = newAccInput.trim();
+    if (!trimmed) return;
+    setAccessoryDetails([
+      ...accessoryDetails,
+      { id: createAccessoryRowId(), name: trimmed, quantity: 1 },
+    ]);
+    setNewAccInput('');
+  };
+
+  const handleUpdateAccessoryRow = (index: number, patch: Partial<AssetAccessory>) => {
+    setAccessoryDetails((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, ...patch } : item))
+    );
+  };
+
+  const handleDuplicateAccessoryRow = (index: number) => {
+    setAccessoryDetails((prev) => {
+      const target = prev[index];
+      if (!target) return prev;
+      const copy: AssetAccessory = {
+        id: createAccessoryRowId(),
+        name: target.name,
+        quantity: 1,
+        serialNumber: '',
+        notes: target.notes || '',
+      };
+      const next = [...prev];
+      next.splice(index + 1, 0, copy);
+      return next;
+    });
+  };
+
+  const handleRemoveAccessoryRow = (index: number) => {
+    setAccessoryDetails((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -2110,6 +2181,11 @@ const AddEditAssetModal: React.FC<AddEditAssetModalProps> = ({
       return;
     }
 
+    const cleanedAccessoryDetails = accessoryDetails
+      .map((item) => sanitizeAccessoryItem(item))
+      .filter((item) => item.name.length > 0);
+    const syncedAccessoryNames = extractAccessoryNames(cleanedAccessoryDetails);
+
     try {
       StorageService.saveAsset({
         id: asset?.id,
@@ -2122,7 +2198,8 @@ const AddEditAssetModal: React.FC<AddEditAssetModalProps> = ({
         model: model.trim(),
         serialNumber: serialNumber.trim(),
         manufacturer: manufacturer.trim(),
-        accessories,
+        accessories: syncedAccessoryNames,
+        accessoryDetails: cleanedAccessoryDetails,
         status,
         custodian: custodian.trim(),
         notes: notes.trim(),
@@ -2326,19 +2403,29 @@ const AddEditAssetModal: React.FC<AddEditAssetModalProps> = ({
           </div>
 
           {/* 11. التوابع (Accessories) */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              11. التوابع الملحقة بالجهاز
-            </label>
-            <div className="flex flex-wrap gap-1.5 mb-2">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-xs font-bold text-slate-700">
+                11. التوابع الملحقة بالجهاز
+              </label>
+              {accessoryDetails.length > 0 && (
+                <span className="text-[11px] font-bold text-blue-700">
+                  {accessoryDetails.length} تابع مضاف
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
               {DEFAULT_ACCESSORIES_PRESETS.map((acc) => {
-                const isSelected = accessories.includes(acc);
+                const isSelected = accessoryDetails.some(
+                  (item) => item.name.trim().toLowerCase() === acc.toLowerCase()
+                );
                 return (
                   <button
                     key={acc}
                     type="button"
                     onClick={() => toggleAccessory(acc)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                       isSelected
                         ? 'bg-blue-600 text-white shadow-xs'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -2351,7 +2438,7 @@ const AddEditAssetModal: React.FC<AddEditAssetModalProps> = ({
             </div>
 
             {/* Custom Accessories Add */}
-            <div className="flex items-center gap-2 max-w-sm">
+            <div className="flex items-center gap-2 max-w-md">
               <input
                 type="text"
                 value={newAccInput}
@@ -2362,17 +2449,107 @@ const AddEditAssetModal: React.FC<AddEditAssetModalProps> = ({
                     handleAddCustomAccessory();
                   }
                 }}
-                placeholder="إضافة تابع آخر مخصص..."
+                placeholder="إضافة تابع آخر مخصص (أو تكرار تابع)..."
                 className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs"
               />
               <button
                 type="button"
                 onClick={handleAddCustomAccessory}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-bold hover:bg-slate-700"
+                className="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-bold hover:bg-slate-700 cursor-pointer"
               >
                 إضافة
               </button>
             </div>
+
+            {/* Per-accessory structured fields (الكمية + الرقم التسلسلي + ملاحظة) */}
+            {accessoryDetails.length > 0 && (
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                <p className="text-[11px] text-slate-500">
+                  يمكنك تحديد الكمية أو إضافة الرقم التسلسلي والملاحظات لكل تابع (اختياري):
+                </p>
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-0.5">
+                  {accessoryDetails.map((accItem, idx) => (
+                    <div
+                      key={accItem.id || idx}
+                      className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded-xl border border-slate-200/80 shadow-2xs"
+                    >
+                      <div className="col-span-12 sm:col-span-4">
+                        <input
+                          type="text"
+                          value={accItem.name}
+                          onChange={(e) =>
+                            handleUpdateAccessoryRow(idx, { name: e.target.value })
+                          }
+                          placeholder="اسم التابع"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-800 focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="col-span-4 sm:col-span-2">
+                        <div className="flex items-center gap-1">
+                          <span className="text-[10px] text-slate-400 shrink-0">كمية:</span>
+                          <input
+                            type="number"
+                            min={1}
+                            value={accItem.quantity ?? 1}
+                            onChange={(e) =>
+                              handleUpdateAccessoryRow(idx, {
+                                quantity: Math.max(1, Number(e.target.value) || 1),
+                              })
+                            }
+                            className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-center font-mono focus:border-blue-500 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="col-span-8 sm:col-span-3">
+                        <input
+                          type="text"
+                          value={accItem.serialNumber || ''}
+                          onChange={(e) =>
+                            handleUpdateAccessoryRow(idx, { serialNumber: e.target.value })
+                          }
+                          placeholder="S.N (اختياري)"
+                          dir="ltr"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-mono text-left focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="col-span-9 sm:col-span-2">
+                        <input
+                          type="text"
+                          value={accItem.notes || ''}
+                          onChange={(e) =>
+                            handleUpdateAccessoryRow(idx, { notes: e.target.value })
+                          }
+                          placeholder="ملاحظة (اختياري)"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="col-span-3 sm:col-span-1 flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicateAccessoryRow(idx)}
+                          title="إضافة نسخة أخرى بنفس الاسم (مثلاً برقم تسلسلي مختلف)"
+                          className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAccessoryRow(idx)}
+                          title="حذف التابع"
+                          className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 transition-colors cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 15. صورة الجهاز (كاميرا أو ملف) */}
@@ -2815,21 +2992,44 @@ const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
 
         {/* 11. Accessories list */}
         <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-          <span className="text-slate-500 block text-xs font-bold mb-1.5">11. التوابع المسجلة:</span>
-          {asset.accessories && asset.accessories.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5">
-              {asset.accessories.map((acc, i) => (
-                <span
-                  key={i}
-                  className="px-2.5 py-1 rounded-lg bg-blue-100 text-blue-800 text-xs font-semibold"
-                >
-                  {acc}
-                </span>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-slate-400">لا توجد توابع مسجلة</p>
-          )}
+          <span className="text-slate-500 block text-xs font-bold mb-2">11. التوابع المسجلة:</span>
+          {(() => {
+            const detailAccessories = normalizeAssetAccessories(asset);
+            if (detailAccessories.length === 0) {
+              return <p className="text-xs text-slate-400">لا توجد توابع مسجلة</p>;
+            }
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {detailAccessories.map((acc, i) => (
+                  <div
+                    key={acc.id || `${acc.name}-${i}`}
+                    className="p-2.5 rounded-xl bg-white border border-blue-100 shadow-2xs flex flex-col gap-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-blue-900">{acc.name}</span>
+                      {(acc.quantity ?? 1) > 1 && (
+                        <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[10px] font-black font-mono">
+                          الكمية: {acc.quantity}
+                        </span>
+                      )}
+                    </div>
+                    {(acc.serialNumber || acc.notes) && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                        {acc.serialNumber && (
+                          <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">
+                            S.N: {acc.serialNumber}
+                          </span>
+                        )}
+                        {acc.notes && (
+                          <span className="text-slate-600">ملاحظة: {acc.notes}</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Previous Periodic Maintenance Summary (Admin & Technician only) */}

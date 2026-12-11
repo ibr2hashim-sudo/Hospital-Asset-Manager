@@ -16,6 +16,7 @@ import {
   SurgicalInstrument,
 } from '../types';
 import { FirestoreSyncService, CloudWipeProgress } from './firestoreSync';
+import { normalizeAssetAccessories, sanitizeAccessoryItem } from '../utils/accessories';
 import JSZip from 'jszip';
 
 const STORAGE_KEYS = {
@@ -1256,9 +1257,13 @@ export class StorageService {
         expectedQuantity: Number(asset.currentQuantity ?? asset.bookQuantity ?? 1),
         actualQuantity: 0,
         status: 'معلق',
-        accessories: Array.isArray(asset.accessories)
-          ? asset.accessories.map((acc) => ({ name: String(acc), checked: false }))
-          : [],
+        accessories: normalizeAssetAccessories(asset).map((acc) => ({
+          name: acc.name,
+          checked: false,
+          quantity: acc.quantity ?? 1,
+          ...(acc.serialNumber ? { serialNumber: acc.serialNumber } : {}),
+          ...(acc.notes ? { notes: acc.notes } : {}),
+        })),
         imageUrl: asset.imageUrl,
       }));
     }
@@ -1676,9 +1681,13 @@ export class StorageService {
             actualDept ||
             (session.targetDepartment !== 'all' ? session.targetDepartment : existingAsset.mainDepartment),
           actualCustodian: actualCustodian || existingAsset.custodian,
-          accessories: Array.isArray(existingAsset.accessories)
-            ? existingAsset.accessories.map((acc) => ({ name: String(acc), checked: false }))
-            : [],
+          accessories: normalizeAssetAccessories(existingAsset).map((acc) => ({
+            name: acc.name,
+            checked: false,
+            quantity: acc.quantity ?? 1,
+            ...(acc.serialNumber ? { serialNumber: acc.serialNumber } : {}),
+            ...(acc.notes ? { notes: acc.notes } : {}),
+          })),
         };
         session.items.push(relocatedItem);
       }
@@ -2147,6 +2156,14 @@ export class StorageService {
             serialNumber: item.serialNumber || 'غير محدد',
             manufacturer: 'غير محدد',
             accessories: (item.accessories || []).map((acc) => acc.name),
+            accessoryDetails: (item.accessories || []).map((acc) =>
+              sanitizeAccessoryItem({
+                name: acc.name,
+                quantity: acc.quantity ?? 1,
+                serialNumber: acc.serialNumber,
+                notes: acc.notes,
+              })
+            ),
             status: 'شغال',
             custodian: item.actualCustodian || 'غير محدد',
             notes: `تم قيده بموجب دورة جرد ${session.sessionNumber}`,

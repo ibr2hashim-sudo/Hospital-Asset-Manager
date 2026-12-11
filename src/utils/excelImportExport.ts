@@ -9,6 +9,7 @@ import {
   SurgicalSet,
   SurgicalInstrument,
 } from '../types';
+import { formatAccessoriesForExcel, parseAccessoriesCell } from './accessories';
 
 export interface ImportResult {
   successCount: number;
@@ -99,7 +100,7 @@ export class ExcelUtils {
         'Model': a.model || '',
         'Serial Number': a.serialNumber || '',
         'Company': a.manufacturer || '',
-        'التوابع': (a.accessories || []).join(' + '),
+        'التوابع': formatAccessoriesForExcel(a),
         'مستلم العهدة': a.custodian || '',
         'Status': a.status || 'شغال',
         'Notes': a.notes || '',
@@ -299,7 +300,7 @@ export class ExcelUtils {
       `"${(a.model || '').replace(/"/g, '""')}"`,
       `"${(a.serialNumber || '').replace(/"/g, '""')}"`,
       `"${(a.manufacturer || '').replace(/"/g, '""')}"`,
-      `"${(a.accessories || []).join(' + ').replace(/"/g, '""')}"`,
+      `"${formatAccessoriesForExcel(a).replace(/"/g, '""')}"`,
       `"${(a.custodian || '').replace(/"/g, '""')}"`,
       `"${(a.status || 'شغال').replace(/"/g, '""')}"`,
       `"${(a.notes || '').replace(/"/g, '""')}"`,
@@ -669,13 +670,9 @@ export class ExcelUtils {
         const finalCustomId = customId.trim();
         batchNewIds.add(finalCustomId.toLowerCase());
 
-        let accessoriesList: string[] = [];
-        if (accessoriesStr) {
-          accessoriesList = accessoriesStr
-            .split(/[+,/؛;]/)
-            .map((s) => s.trim())
-            .filter(Boolean);
-        }
+        const parsedAccessories = parseAccessoriesCell(accessoriesStr);
+        const accessoriesList = parsedAccessories.accessories;
+        const accessoryDetailsList = parsedAccessories.accessoryDetails;
 
         let finalStatus: DeviceStatus = 'شغال';
         if (
@@ -708,6 +705,7 @@ export class ExcelUtils {
           serialNumber: serialNumber || 'غير محدد',
           manufacturer: manufacturer || 'غير محدد',
           accessories: accessoriesList,
+          accessoryDetails: accessoryDetailsList,
           status: finalStatus,
           custodian: custodian || 'غير مسجل',
           notes: notes || '',

@@ -15,6 +15,14 @@ export interface User {
 
 export type DeviceStatus = 'شغال' | 'عاطل' | 'تالف';
 
+export interface AssetAccessory {
+  id?: string;
+  name: string;
+  quantity?: number;
+  serialNumber?: string;
+  notes?: string;
+}
+
 export interface Asset {
   id: string;
   mainDepartment: string;      // 1. القسم الرئيسي
@@ -28,6 +36,7 @@ export interface Asset {
   serialNumber: string;        // 9. الرقم التسلسلي
   manufacturer: string;        // 10. اسم الشركة المصنعة
   accessories: string[];       // 11. التوابع (ECG Cable / SPO2 / bp Cuff / Bottle / 2 Bottle / etc)
+  accessoryDetails?: AssetAccessory[]; // تفاصيل التوابع (الكمية، الرقم التسلسلي، الملاحظات)
   status: DeviceStatus;        // 12. حالة الجهاز (شغال / عاطل / تالف)
   custodian: string;           // 13. مستلم العهدة
   notes: string;               // 14. ملاحظات
@@ -187,6 +196,9 @@ export type AuditType = 'assets' | 'surgical_sets';
 export interface AuditItemAccessory {
   name: string;
   checked: boolean;
+  quantity?: number;
+  serialNumber?: string;
+  notes?: string;
 }
 
 export interface AuditItem {
