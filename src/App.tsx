@@ -33,7 +33,10 @@ function parseViewFromHash(hash: string): ActiveView {
 
 export default function App() {
   // Global State
-  const [currentUser, setCurrentUser] = useState<User | null>(StorageService.getCurrentUser());
+  const [currentUser, setCurrentUser] = useState<User | null>(() => StorageService.getCurrentUser());
+  const [sessionNotice, setSessionNotice] = useState<string | null>(() =>
+    StorageService.consumeSessionRevokedReason()
+  );
   const [assets, setAssets] = useState<Asset[]>([]);
   const [tickets, setTickets] = useState<MaintenanceTicket[]>([]);
   const [periodicRecords, setPeriodicRecords] = useState<PeriodicMaintenanceRecord[]>([]);
@@ -116,7 +119,17 @@ export default function App() {
     setPeriodicRecords(StorageService.getPeriodicRecords());
     setUsers(StorageService.getUsers());
     setPendingSyncCount(StorageService.getPendingSyncCount());
-    setCurrentUser(StorageService.getCurrentUser());
+    const validUser = StorageService.getCurrentUser();
+    setCurrentUser(validUser);
+    if (!validUser) {
+      const revokedReason = StorageService.consumeSessionRevokedReason();
+      if (revokedReason) {
+        setSessionNotice(revokedReason);
+      }
+      setShowSyncModal(false);
+      setShowHistoryModal(false);
+      setShowFactoryResetModal(false);
+    }
     const latestSettings = SystemSettingsService.getSettings();
     SystemSettingsService.applyToDocument(latestSettings);
     setSystemSettings(latestSettings);
@@ -167,15 +180,44 @@ export default function App() {
 
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
+    const handleSessionRevoked = () => reloadData();
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === 'asset_mgmt_users' || e.key === 'asset_mgmt_current_user') {
+        reloadData();
+      }
+    };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('user-session-revoked', handleSessionRevoked);
+    window.addEventListener('storage', handleStorageChange);
 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('user-session-revoked', handleSessionRevoked);
+      window.removeEventListener('storage', handleStorageChange);
     };
   }, [reloadData]);
+
+  // Monitor currently logged-in user document in real time for instant disable/delete revocation
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    const unsub = FirestoreSyncService.watchCurrentUser(
+      currentUser.id,
+      (reason) => {
+        setSessionNotice(reason);
+        setCurrentUser(null);
+        setShowSyncModal(false);
+        setShowHistoryModal(false);
+        setShowFactoryResetModal(false);
+      },
+      () => {
+        reloadData();
+      }
+    );
+    return () => unsub();
+  }, [currentUser?.id, reloadData]);
 
   // Redirect unauthorized views back to dashboard
   useEffect(() => {
@@ -206,7 +248,10 @@ export default function App() {
   if (!currentUser) {
     return (
       <LoginView
+        sessionNotice={sessionNotice}
         onLogin={(user) => {
+          setSessionNotice(null);
+          StorageService.setSessionRevokedReason(null);
           setCurrentUser(user);
           reloadData();
           window.history.replaceState(

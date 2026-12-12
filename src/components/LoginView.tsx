@@ -19,10 +19,11 @@ import { SystemSettingsService } from '../services/systemSettings';
 
 interface LoginViewProps {
   users?: User[];
+  sessionNotice?: string | null;
   onLogin: (user: User) => void;
 }
 
-export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
+export const LoginView: React.FC<LoginViewProps> = ({ sessionNotice, onLogin }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -173,14 +174,14 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
           </div>
         </div>
 
-        {/* Error Alert Box */}
-        {errorMessage && (
+        {/* Error / Session Revocation Alert Box */}
+        {(errorMessage || sessionNotice) && (
           <div
             id="login-error-alert"
             className="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-semibold flex items-center gap-2.5 animate-shake"
           >
             <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
-            <span>{errorMessage}</span>
+            <span>{errorMessage || sessionNotice}</span>
           </div>
         )}
 

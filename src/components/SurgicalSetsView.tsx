@@ -763,7 +763,7 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                 <span className="text-xs text-slate-400 font-normal">قطعة</span>
               </div>
               <div className="text-xs text-slate-500 font-medium">
-                إجمالي الأدوات ({metrics.totalUniqueTypes} صنف مختلف)
+                الكمية الدفترية ({metrics.totalUniqueTypes} صنف مختلف)
               </div>
             </div>
           </div>
@@ -789,7 +789,7 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                 <span className="text-xl font-black text-slate-900">{metrics.totalActualQuantity}</span>
                 <span className="text-xs text-slate-400 font-normal">قطعة</span>
               </div>
-              <div className="text-xs text-slate-500 font-medium">الكمية الدفترية / الفعلية</div>
+              <div className="text-xs text-slate-500 font-medium">الكمية الحالية</div>
             </div>
           </div>
           <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100">
@@ -1149,9 +1149,9 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                     return (
                       <>
                         <span>•</span>
-                        <span>معياري: <strong className="text-slate-900">{totalStd}</strong></span>
+                        <span>دفتري: <strong className="text-slate-900">{totalStd}</strong></span>
                         <span>•</span>
-                        <span>فعلي: <strong className="text-slate-900">{totalAct}</strong></span>
+                        <span>حالي: <strong className="text-slate-900">{totalAct}</strong></span>
                         <span
                           className={`font-mono font-bold px-2 py-0.5 rounded-full text-[10px] border ${
                             totalDiff === 0
@@ -1326,8 +1326,8 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                       <th className="p-3 w-24">كود الأداة</th>
                       <th className="p-3">اسم الأداة الجراحية</th>
                       <th className="p-3 w-32">النوع / المقاس</th>
-                      <th className="p-3 w-20 text-center">الكمية المعيارية</th>
-                      <th className="p-3 w-20 text-center">الدفترية / الفعلية</th>
+                      <th className="p-3 w-20 text-center">الكمية الدفترية</th>
+                      <th className="p-3 w-20 text-center">الكمية الحالية</th>
                       <th className="p-3 w-20 text-center">الفارق</th>
                       <th className="p-3 w-28 text-center">الحالة</th>
                       <th className="p-3">ملاحظات</th>
@@ -1547,7 +1547,7 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                       </h4>
                       <div className="flex items-center justify-between gap-1 text-[10px] text-slate-500 font-medium">
                         <span className="truncate">{inst.size ? `المقاس: ${inst.size}` : 'مقاس قياسي'}</span>
-                        <span className="font-mono font-bold text-slate-800 shrink-0">معياري: {inst.quantity}</span>
+                        <span className="font-mono font-bold text-slate-800 shrink-0">دفتري: {inst.quantity}</span>
                       </div>
                       <div className="pt-1 flex items-center justify-between gap-1">
                         <span
@@ -1831,8 +1831,8 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                     <th className="p-3 w-20">الكود</th>
                     <th className="p-3">اسم الأداة الجراحية</th>
                     <th className="p-3 w-24">المقاس</th>
-                    <th className="p-3 w-20 text-center">الكمية القياسية</th>
-                    <th className="p-3 w-24 text-center">الكمية الفعلية</th>
+                    <th className="p-3 w-20 text-center">الكمية الدفترية</th>
+                    <th className="p-3 w-24 text-center">الكمية الحالية</th>
                     <th className="p-3 w-20 text-center">الفارق</th>
                     <th className="p-3 w-32 text-center">حالة الأداة</th>
                   </tr>
@@ -2292,7 +2292,7 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">الكمية المعيارية بالسيت *</label>
+                  <label className="block font-bold text-slate-700 mb-1">الكمية الدفترية بالسيت *</label>
                   <input
                     name="quantity"
                     type="number"
@@ -2303,7 +2303,7 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">الكمية الدفترية / الفعلية</label>
+                  <label className="block font-bold text-slate-700 mb-1">الكمية الحالية</label>
                   <input
                     name="actualQuantity"
                     type="number"
@@ -2394,7 +2394,7 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                         <>
                           <span>•</span>
                           <span className="text-slate-700 font-bold font-sans">
-                            معياري: {previewTarget.instrument.quantity} | فعلي: {previewTarget.instrument.actualQuantity ?? previewTarget.instrument.quantity}
+                            دفتري: {previewTarget.instrument.quantity} | حالي: {previewTarget.instrument.actualQuantity ?? previewTarget.instrument.quantity}
                           </span>
                           {(() => {
                             const act = previewTarget.instrument.actualQuantity ?? previewTarget.instrument.quantity;
@@ -2560,7 +2560,7 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    حصر مجمّع لكل صنف مع إجمالي الكمية المعيارية والفعلية ومقدار الفارق وأماكن تواجدها في السيتات
+                    حصر مجمّع لكل صنف مع إجمالي الكمية الدفترية والحالية ومقدار الفارق وأماكن تواجدها في السيتات
                   </p>
                 </div>
               </div>
@@ -2584,13 +2584,13 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                 </div>
               </div>
               <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3">
-                <div className="text-[11px] text-slate-500 font-bold">إجمالي القطع المعيارية</div>
+                <div className="text-[11px] text-slate-500 font-bold">إجمالي القطع الدفترية</div>
                 <div className="text-lg font-black text-slate-900 mt-0.5">
                   {metrics.totalQuantity} <span className="text-xs font-normal text-slate-500">قطعة</span>
                 </div>
               </div>
               <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3">
-                <div className="text-[11px] text-slate-500 font-bold">إجمالي القطع الفعلية</div>
+                <div className="text-[11px] text-slate-500 font-bold">إجمالي القطع الحالية</div>
                 <div className="text-lg font-black text-slate-900 mt-0.5">
                   {metrics.totalActualQuantity} <span className="text-xs font-normal text-slate-500">قطعة</span>
                 </div>
@@ -2637,8 +2637,8 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                       const rows = metrics.aggregatedList.map((item, idx) => ({
                         'م': idx + 1,
                         'اسم الأداة / الصنف': item.name,
-                        'الكمية المعيارية الإجمالية': item.totalStdQty,
-                        'الكمية الفعلية الإجمالية': item.totalActQty,
+                        'الكمية الدفترية الإجمالية': item.totalStdQty,
+                        'الكمية الحالية الإجمالية': item.totalActQty,
                         'الفارق':
                           item.variance === 0
                             ? 0
@@ -2674,8 +2674,8 @@ export const SurgicalSetsView: React.FC<SurgicalSetsViewProps> = ({
                   <tr>
                     <th className="py-3 px-3 w-12 text-center">م</th>
                     <th className="py-3 px-3">اسم الأداة / الصنف</th>
-                    <th className="py-3 px-3 text-center">معياري</th>
-                    <th className="py-3 px-3 text-center">فعلي</th>
+                    <th className="py-3 px-3 text-center">دفتري</th>
+                    <th className="py-3 px-3 text-center">حالي</th>
                     <th className="py-3 px-3 text-center">الفارق</th>
                     <th className="py-3 px-3">موزعة في السيتات</th>
                   </tr>

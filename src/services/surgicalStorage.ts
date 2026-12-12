@@ -327,8 +327,20 @@ export class SurgicalService {
           for (let r = 0; r < Math.min(rawRows.length, 10); r++) {
             const row = rawRows[r] as any[];
             if (!row) continue;
+            const rowTexts = row.map((cell) => String(cell || '').trim().toLowerCase());
+            const rowHasLegacyStandardHeader = rowTexts.some(
+              (t) =>
+                t.includes('الكمية المعيارية') ||
+                t.includes('الكمية القياسية') ||
+                t.includes('الكمية المطلوبة') ||
+                t === 'qty' ||
+                t === 'quantity' ||
+                t === 'الكمية' ||
+                t === 'كمية' ||
+                t === 'العدد'
+            );
             for (let c = 0; c < row.length; c++) {
-              const val = String(row[c] || '').trim().toLowerCase();
+              const val = rowTexts[c] || '';
               if (val.includes('set name') || val.includes('اسم السيت') || val.includes('اسم الطقم') || val.includes('set') || val.includes('السيت')) {
                 colIndices.setName = c;
                 headerRowIndex = r;
@@ -348,7 +360,7 @@ export class SurgicalService {
               if (val === 'number' || val.includes('part') || val.includes('catalog') || val.includes('رقم القطعة') || val.includes('الموديل')) {
                 colIndices.partNumber = c;
               }
-              // Quantities (Standard / Required count) - explicit match on الكمية or qty/quantity or العدد
+              // Book / Expected Quantity in the set (الكمية الدفترية in unified format, or legacy الكمية المعيارية / الكمية)
               if (
                 val === 'qty' ||
                 val === 'quantity' ||
@@ -356,12 +368,21 @@ export class SurgicalService {
                 val === 'كمية' ||
                 val === 'العدد' ||
                 val.includes('الكمية المطلوبة') ||
-                val.includes('الكمية المعيارية')
+                val.includes('الكمية المعيارية') ||
+                val.includes('الكمية القياسية') ||
+                (!rowHasLegacyStandardHeader && (val.includes('الكمية الدفترية') || val.includes('دفتر') || val.includes('book')))
               ) {
                 colIndices.quantity = c;
               }
-              // Book / Actual Quantity
-              if (val.includes('دفتر') || val.includes('فعلي') || val.includes('actual') || val.includes('book') || val.includes('الكمية الدفترية') || val.includes('الكمية الفعلية')) {
+              // Current / Physical Quantity (الكمية الحالية, or legacy الكمية الدفترية alongside المعيارية)
+              if (
+                val.includes('الحالية') ||
+                val.includes('حالي') ||
+                val.includes('فعلي') ||
+                val.includes('actual') ||
+                val.includes('الكمية الفعلية') ||
+                (rowHasLegacyStandardHeader && (val.includes('دفتر') || val.includes('book') || val.includes('الكمية الدفترية')))
+              ) {
                 colIndices.bookQuantity = c;
               }
               if (val.includes('note') || val.includes('ملاحظ')) {
@@ -796,8 +817,8 @@ export class SurgicalService {
         'Cod-': inst.code,
         'Instrument Name': inst.name,
         'Size': inst.size || '',
-        'الكمية المعيارية': inst.quantity,
-        'الكمية الدفترية': actual,
+        'الكمية الدفترية': inst.quantity,
+        'الكمية الحالية': actual,
         'الفارق': variance === 0 ? '0 (مطابق)' : variance < 0 ? `${variance} (نقص)` : `+${variance} (زيادة)`,
         'الحالة': inst.status,
         'Note': inst.notes || (inst.status !== 'سليم' ? inst.status : ''),
@@ -825,8 +846,8 @@ export class SurgicalService {
         'Cod-': inst.code,
         'Instrument Name': inst.name,
         'Size': inst.size || '',
-        'الكمية المعيارية': inst.quantity,
-        'الكمية الدفترية': actual,
+        'الكمية الدفترية': inst.quantity,
+        'الكمية الحالية': actual,
         'الفارق': variance === 0 ? '0 (مطابق)' : variance < 0 ? `${variance} (نقص)` : `+${variance} (زيادة)`,
         'الحالة': inst.status,
         'Note': inst.notes || '',

@@ -171,6 +171,7 @@ export class FirestoreSyncService {
   private static quotaErrorMessage: string | null = null;
   private static backendUnavailable = false;
   private static metaUnsubscriber: (() => void) | null = null;
+  private static currentUserUnsubscriber: (() => void) | null = null;
   private static onDataChangedCallback: (() => void) | null = null;
   private static statusListeners: Array<(status: { isQuota: boolean; isUnavailable: boolean; message: string | null; isConnected: boolean }) => void> = [];
 
@@ -515,15 +516,29 @@ export class FirestoreSyncService {
     try {
       const usersStr = localStorage.getItem('asset_mgmt_users');
       const users: User[] = usersStr ? JSON.parse(usersStr) : [];
+      const currentUserStr = localStorage.getItem('asset_mgmt_current_user');
+      let activeSessionUser: User | null = null;
+      try {
+        activeSessionUser = currentUserStr ? JSON.parse(currentUserStr) : null;
+      } catch {
+        activeSessionUser = null;
+      }
 
       if (change.action === 'delete') {
         const filtered = users.filter((u) => u.id !== change.id);
         localStorage.setItem('asset_mgmt_users', JSON.stringify(filtered));
+        if (activeSessionUser && activeSessionUser.id === change.id) {
+          StorageService.setSessionRevokedReason('تم حذف هذا الحساب من النظام، يرجى مراجعة مسؤول النظام');
+          localStorage.setItem('asset_mgmt_current_user', 'null');
+        }
         return true;
       } else {
         const snap = await getDoc(doc(db, 'users', change.id));
         if (snap.exists()) {
-          const remoteUser = snap.data() as User;
+          const remoteUser: User = {
+            ...(snap.data() as User),
+            syncedAt: (snap.data() as User).syncedAt || (snap.data() as User).updatedAt || new Date().toISOString(),
+          };
           const idx = users.findIndex((u) => u.id === change.id);
           if (idx !== -1) {
             users[idx] = remoteUser;
@@ -531,6 +546,19 @@ export class FirestoreSyncService {
             users.push(remoteUser);
           }
           localStorage.setItem('asset_mgmt_users', JSON.stringify(users));
+
+          if (
+            activeSessionUser &&
+            (activeSessionUser.id === remoteUser.id ||
+              activeSessionUser.username.toLowerCase() === remoteUser.username.toLowerCase())
+          ) {
+            if (remoteUser.isActive === false) {
+              StorageService.setSessionRevokedReason('تم تعطيل هذا الحساب، يرجى مراجعة مسؤول النظام (الأدمن)');
+              localStorage.setItem('asset_mgmt_current_user', 'null');
+            } else {
+              localStorage.setItem('asset_mgmt_current_user', JSON.stringify(remoteUser));
+            }
+          }
           return true;
         }
       }
@@ -538,6 +566,97 @@ export class FirestoreSyncService {
       this.handleSyncError('applyUserDelta', err);
     }
     return false;
+  }
+
+  /**
+   * Monitors the currently logged-in user's Firestore document in real time.
+   * Immediately revokes the session if an administrator disables or deletes the account.
+   */
+  static watchCurrentUser(
+    userId: string,
+    onRevoked: (reason: string) => void,
+    onUpdated?: (user: User) => void
+  ): () => void {
+    if (this.currentUserUnsubscriber) {
+      this.currentUserUnsubscriber();
+      this.currentUserUnsubscriber = null;
+    }
+
+    if (!userId) return () => {};
+
+    try {
+      const userDocRef = doc(db, 'users', userId);
+      const unsub = onSnapshot(
+        userDocRef,
+        (snapshot) => {
+          const isFromCache = snapshot.metadata?.fromCache ?? false;
+          const localUsersStr = localStorage.getItem('asset_mgmt_users');
+          let localUsers: User[] = [];
+          try {
+            localUsers = localUsersStr ? JSON.parse(localUsersStr) : [];
+          } catch {
+            localUsers = [];
+          }
+          const localRecord = localUsers.find((u) => u.id === userId);
+
+          if (snapshot.exists()) {
+            const raw = snapshot.data() as User;
+            const remoteUser: User = {
+              ...raw,
+              syncedAt: raw.syncedAt || raw.updatedAt || new Date().toISOString(),
+            };
+            const idx = localUsers.findIndex((u) => u.id === remoteUser.id);
+            if (idx !== -1) {
+              localUsers[idx] = remoteUser;
+            } else {
+              localUsers.push(remoteUser);
+            }
+            localStorage.setItem('asset_mgmt_users', JSON.stringify(localUsers));
+
+            if (remoteUser.isActive === false) {
+              const reason = 'تم تعطيل هذا الحساب، يرجى مراجعة مسؤول النظام (الأدمن)';
+              StorageService.setSessionRevokedReason(reason);
+              localStorage.setItem('asset_mgmt_current_user', 'null');
+              onRevoked(reason);
+              return;
+            }
+
+            localStorage.setItem('asset_mgmt_current_user', JSON.stringify(remoteUser));
+            if (onUpdated) {
+              onUpdated(remoteUser);
+            }
+          } else if (!isFromCache) {
+            const isDefaultAdmin =
+              userId === 'user-admin-1' ||
+              localRecord?.username?.trim().toLowerCase() === 'admin';
+            // Only revoke on missing Firestore doc when this account was already synced
+            // (so newly created offline local accounts aren't falsely invalidated before syncing)
+            if (!isDefaultAdmin && localRecord?.syncedAt) {
+              const reason = 'تم حذف هذا الحساب من النظام، يرجى مراجعة مسؤول النظام';
+              const remaining = localUsers.filter((u) => u.id !== userId);
+              localStorage.setItem('asset_mgmt_users', JSON.stringify(remaining));
+              StorageService.setSessionRevokedReason(reason);
+              localStorage.setItem('asset_mgmt_current_user', 'null');
+              onRevoked(reason);
+            }
+          }
+        },
+        (error) => {
+          this.handleSyncError('watchCurrentUser', error);
+        }
+      );
+
+      this.currentUserUnsubscriber = unsub;
+      return () => {
+        unsub();
+        if (this.currentUserUnsubscriber === unsub) {
+          this.currentUserUnsubscriber = null;
+        }
+      };
+    } catch (err) {
+      this.handleSyncError('watchCurrentUser setup', err);
+      return () => {};
+    }
   }
 
   private static async applyCategoriesDelta(): Promise<boolean> {
@@ -943,6 +1062,26 @@ export class FirestoreSyncService {
 
       const mergedUsers = Array.from(mergedMap.values());
       localStorage.setItem('asset_mgmt_users', JSON.stringify(mergedUsers));
+
+      // Check if currently logged-in user was disabled or deleted in cloud
+      try {
+        const curStr = localStorage.getItem('asset_mgmt_current_user');
+        const curUser: User | null = curStr ? JSON.parse(curStr) : null;
+        if (curUser && curUser.username) {
+          const matched = mergedUsers.find(
+            (u) => u.id === curUser.id || u.username.toLowerCase() === curUser.username.toLowerCase()
+          );
+          if (!matched) {
+            StorageService.setSessionRevokedReason('تم حذف هذا الحساب من النظام، يرجى مراجعة مسؤول النظام');
+            localStorage.setItem('asset_mgmt_current_user', 'null');
+            updatedCount++;
+          } else if (matched.isActive === false) {
+            StorageService.setSessionRevokedReason('تم تعطيل هذا الحساب، يرجى مراجعة مسؤول النظام (الأدمن)');
+            localStorage.setItem('asset_mgmt_current_user', 'null');
+            updatedCount++;
+          }
+        }
+      } catch {}
 
       this.backendUnavailable = false;
       this.quotaExceeded = false;

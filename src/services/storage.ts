@@ -32,6 +32,7 @@ const STORAGE_KEYS = {
   AUDIT_SESSIONS: 'asset_mgmt_audit_sessions',
   SURGICAL_SETS: 'asset_mgmt_surgical_sets',
   SURGICAL_INSTRUMENTS: 'asset_mgmt_surgical_instruments',
+  SESSION_REVOKED_REASON: 'asset_mgmt_session_revoked_reason',
 };
 
 // Initial default user: Admin / MAINADMIN
@@ -363,6 +364,27 @@ function setItem<T>(key: string, value: T): void {
 }
 
 export class StorageService {
+  static setSessionRevokedReason(reason: string | null): void {
+    try {
+      if (!reason) {
+        localStorage.removeItem(STORAGE_KEYS.SESSION_REVOKED_REASON);
+      } else {
+        localStorage.setItem(STORAGE_KEYS.SESSION_REVOKED_REASON, reason);
+      }
+    } catch {}
+  }
+
+  static consumeSessionRevokedReason(): string | null {
+    try {
+      const reason = localStorage.getItem(STORAGE_KEYS.SESSION_REVOKED_REASON);
+      if (reason) {
+        localStorage.removeItem(STORAGE_KEYS.SESSION_REVOKED_REASON);
+        return reason;
+      }
+    } catch {}
+    return null;
+  }
+
   // Current User Session
   static getCurrentUser(): User | null {
     const user = getItem<User | null>(STORAGE_KEYS.CURRENT_USER, null);
@@ -370,11 +392,20 @@ export class StorageService {
       return null;
     }
     const users = this.getUsers();
-    const existing = users.find((u) => u.id === user.id || u.username.toLowerCase() === user.username.toLowerCase());
-    if (existing && existing.isActive !== false) {
-      return existing;
+    const existing = users.find(
+      (u) => u.id === user.id || u.username.toLowerCase() === user.username.toLowerCase()
+    );
+    if (!existing) {
+      setItem(STORAGE_KEYS.CURRENT_USER, null);
+      this.setSessionRevokedReason('تم حذف هذا الحساب من النظام، يرجى مراجعة مسؤول النظام');
+      return null;
     }
-    return user;
+    if (existing.isActive === false) {
+      setItem(STORAGE_KEYS.CURRENT_USER, null);
+      this.setSessionRevokedReason('تم تعطيل هذا الحساب، يرجى مراجعة مسؤول النظام (الأدمن)');
+      return null;
+    }
+    return existing;
   }
 
   static setCurrentUser(user: User | null): void {
@@ -398,6 +429,7 @@ export class StorageService {
       throw new Error('كلمة المرور المدخلة غير صحيحة');
     }
 
+    this.setSessionRevokedReason(null);
     this.setCurrentUser(found);
     this.addHistoryLog(
       'مستخدمين',
@@ -420,6 +452,7 @@ export class StorageService {
         currentUser.role
       );
     }
+    this.setSessionRevokedReason(null);
     setItem(STORAGE_KEYS.CURRENT_USER, null);
   }
 
@@ -498,6 +531,19 @@ export class StorageService {
     }
 
     setItem(STORAGE_KEYS.USERS, users);
+    if (
+      currentUser &&
+      (currentUser.id === savedUser.id ||
+        currentUser.username.toLowerCase() === savedUser.username.toLowerCase())
+    ) {
+      if (savedUser.isActive === false) {
+        this.setSessionRevokedReason('تم تعطيل هذا الحساب، يرجى مراجعة مسؤول النظام (الأدمن)');
+        setItem(STORAGE_KEYS.CURRENT_USER, null);
+        window.dispatchEvent(new CustomEvent('user-session-revoked'));
+      } else {
+        setItem(STORAGE_KEYS.CURRENT_USER, savedUser);
+      }
+    }
     FirestoreSyncService.syncUser(savedUser);
     this.enqueueSyncOperation('SAVE_USER', savedUser);
     return savedUser;
@@ -506,7 +552,7 @@ export class StorageService {
   static deleteUser(id: string): void {
     const users = this.getUsers();
     const target = users.find((u) => u.id === id);
-    if (target?.username === 'admin') {
+    if (target?.username?.toLowerCase() === 'admin' || target?.id === 'user-admin-1') {
       throw new Error('لا يمكن حذف حساب الأدمن الأساسي');
     }
     const filtered = users.filter((u) => u.id !== id);
@@ -514,6 +560,16 @@ export class StorageService {
     FirestoreSyncService.deleteUser(id);
 
     const currentUser = this.getCurrentUser();
+    if (
+      currentUser &&
+      (currentUser.id === id ||
+        (target && currentUser.username.toLowerCase() === target.username.toLowerCase()))
+    ) {
+      this.setSessionRevokedReason('تم حذف هذا الحساب من النظام، يرجى مراجعة مسؤول النظام');
+      setItem(STORAGE_KEYS.CURRENT_USER, null);
+      window.dispatchEvent(new CustomEvent('user-session-revoked'));
+    }
+
     this.addHistoryLog(
       'مستخدمين',
       `حذف المستخدم: ${target?.fullName || id}`,
